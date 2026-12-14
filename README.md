@@ -1,9 +1,23 @@
 # fpv-fhss: an FHSS video link on libdevourer
 
-`fpv.cpp` is one program built on libdevourer for an RTL8812AU (Jaguar1) adapter. It finds an ASUS USB-AC56 (0b05:17d2) or a plain Realtek RTL8812AU (0bda:8812) on its own; `--vid/--pid` pick another one.
+`src/fpv.cpp` is one program built on libdevourer for an RTL8812AU (Jaguar1) adapter. It finds an ASUS USB-AC56 (0b05:17d2) or a plain Realtek RTL8812AU (0bda:8812) on its own; `--vid/--pid` pick another one.
 
 - **`fpv air`** (drone) reads UDP datagrams, such as H.265 RTP from a GStreamer camera pipeline, on `--udp-port`. It sends each datagram as one 802.11 frame and changes channel every `--slot-ms`.
 - **`fpv ground`** finds the air side's hop clock, then changes channel in step with it. It forwards each payload as UDP to `--udp-out`.
+
+## Repository layout
+| Path | What |
+|---|---|
+| `src/fpv.cpp` | the program (`fpv air` / `fpv ground`) |
+| `devourer/` | OpenIPC devourer (git submodule, libdevourer) |
+| `config/udev/` | udev rule for the adapters (no sudo) |
+| `config/modprobe/` | kernel-driver blacklist |
+| `config/systemd/` | boot services: `fpv-air`, `fpv-camera` (Radxa), `rkaiq_3A` (Radxa MIPI camera) |
+| `tools/trace_analyze.py` | analyse `--trace` runs |
+| `traces/` | bench traces (`runN_air.csv`, `runN_ground.csv`) |
+| `docs/BENCH.md` | results of every run and what we learned |
+| `docs/ROADMAP.md` | next enhancements |
+| `notes/` | personal command notes |
 
 ## Install
 You need git, cmake, a C++20 compiler, pkg-config and libusb-1.0-dev.
@@ -35,13 +49,10 @@ This makes one binary, `build/fpv`. Leaving out `-DDEVOURER_LIB` also works: CMa
 
 **4. USB access without sudo** (ASUS USB-AC56 and RTL8812AU)
 ```
-sudo tee /etc/udev/rules.d/99-openipc-devourer.rules <<'EOF'
-SUBSYSTEM=="usb", ATTR{idVendor}=="0b05", ATTR{idProduct}=="17d2", MODE="0666"
-SUBSYSTEM=="usb", ATTR{idVendor}=="0bda", ATTR{idProduct}=="8812", MODE="0666"
-EOF
+sudo cp config/udev/99-fpv-rtl8812au.rules /etc/udev/rules.d/
 sudo udevadm control --reload-rules && sudo udevadm trigger   # then replug
 ```
-If a kernel driver holds the adapter (`lsusb -t` shows `Driver=...`), blacklist it, for example `rtw88_8812au`.
+If a kernel driver holds the adapter (`lsusb -t` shows `Driver=...`), blacklist it: `sudo cp config/modprobe/no-8812au.conf /etc/modprobe.d/` and reboot.
 
 Update devourer later with `git submodule update --remote devourer`.
 
@@ -112,10 +123,10 @@ gst-launch-1.0 v4l2src device=/dev/video0 io-mode=dmabuf \
   ! video/x-raw,format=I420,width=640,height=480,framerate=30/1 \
   ! mpph265enc ! rtph265pay name=pay0 pt=96 config-interval=-1 mtu=1400 ! udpsink port=5600 host=127.0.0.1
 ```
-The ground side uses the same player as above.
+The ground side uses the same player as above. To start everything at boot on the Radxa, see `config/systemd/` (`fpv-air.service`, `fpv-camera.service`, and `rkaiq_3A.service` for a MIPI camera): copy to `/etc/systemd/system/`, edit paths and seed, `sudo systemctl daemon-reload && sudo systemctl enable --now fpv-air fpv-camera`.
 
 ## Trace for analysis (`--trace`)
-Add `--trace FILE.csv` on either side to get one CSV row per slot:
+Add `--trace FILE.csv` on either side to get one CSV row per slot, then analyse with `tools/trace_analyze.py traces/runN` (one run in detail) or `tools/trace_analyze.py traces/run*_air.csv` (one line per run):
 ```
 ./build/fpv air    ... --trace air.csv
 ./build/fpv ground ... --trace ground.csv

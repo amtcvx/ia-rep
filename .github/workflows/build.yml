@@ -1,0 +1,24 @@
+name: build
+on:
+  push:
+  pull_request:
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch devourer submodule over HTTPS
+        run: |
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
+          git submodule update --init devourer
+      - name: Install dependencies
+        run: sudo apt-get update && sudo apt-get install -y cmake build-essential pkg-config libusb-1.0-0-dev
+      - name: Build (Jaguar1 only)
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j"$(nproc)"
+      - name: Smoke test
+        run: |
+          ./build/fpv air --help
+          ./build/fpv ground --help
+          python3 tools/trace_analyze.py traces/run9

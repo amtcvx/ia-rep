@@ -1,0 +1,15 @@
+# Radxa ZERO 3W: Rockchip ISP 3A server (MIPI CSI camera only)
+[Unit]
+Description=Enable Rockchip camera engine rkaiq
+After=systemd-udev-settle.service
+Wants=systemd-udev-settle.service
+
+[Service]
+Type=simple
+ExecStartPre=/bin/sleep 5
+ExecStart=/usr/bin/rkaiq_3A_server
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

@@ -37,6 +37,6 @@ add_library(devourer_common STATIC
 target_include_directories(devourer_common PUBLIC ${DEVOURER_DIR}/examples/common)
 target_link_libraries(devourer_common PUBLIC devourer PkgConfig::libusb Threads::Threads)
 
-add_executable(fpv fpv.cpp)
+add_executable(fpv src/fpv.cpp)
 target_link_libraries(fpv PRIVATE devourer_common devourer
                       PkgConfig::libusb Threads::Threads)

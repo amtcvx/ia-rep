@@ -1,0 +1,15 @@
+# Camera -> H.265 RTP -> fpv air (udp 127.0.0.1:5600). Radxa ZERO 3W hardware encoder.
+# Copy to /etc/systemd/system/, then: sudo systemctl enable --now fpv-camera
+[Unit]
+Description=fpv camera pipeline (GStreamer, mpph265enc)
+After=rkaiq_3A.service fpv-air.service
+Wants=fpv-air.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/gst-launch-1.0 v4l2src device=/dev/video0 io-mode=dmabuf ! video/x-raw,format=I420,width=640,height=480,framerate=30/1 ! mpph265enc ! rtph265pay name=pay0 pt=96 config-interval=-1 mtu=1400 ! udpsink port=5600 host=127.0.0.1
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
