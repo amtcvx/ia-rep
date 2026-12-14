@@ -97,6 +97,9 @@ Add `--trace FILE.csv` on either side to get one CSV row per slot:
 
 `slot` is the air's slot number on both sides (ground writes `-1` while scanning), so join the two files on `slot` to get delivery per slot and per channel. `t_us` is local time since start on each host. `rssi`/`snr` are path-A averages over the dwell's good frames. The file is written when fpv exits cleanly (Ctrl-C).
 
+## Tuning sync (`--lead-us`, ground)
+The ground fits the air's slot clock from markers stamped when each frame is built, but the frame goes on air later (USB + chip TX queue), so the ground's slot edge lags the air's. `--lead-us N` makes the ground retune N µs early. Start at 1000 and compare delivery in the trace; more than the real latency makes the ground leave the old channel too soon and lose the end of each slot instead.
+
 ## Limits
 - There is no FEC and no encryption. Each lost frame is one lost RTP packet. Put wfb-ng's FEC, or your own, in front of `fpv air` if you need it.
 - The seed hides the hop order, but the marker frames are not authenticated. devourer's `hopset/` code (the adaptive mode in the demos) adds authenticated control and dropping bad channels.

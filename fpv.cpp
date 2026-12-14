@@ -85,6 +85,7 @@ struct Options {
   std::string pid = "0x17d2";
   bool verbose = false;
   std::string trace;          /* per-slot CSV trace file, empty = off */
+  long lead_us = 0;           /* ground: retune this early vs the fitted slot edge */
 };
 
 inline void usage(const char *argv0, bool air) {
@@ -102,7 +103,9 @@ inline void usage(const char *argv0, bool air) {
           air ? "  --rate SPEC       on-air rate (default MCS3; e.g. MCS1, 6M, MCS2/40/SGI)\n"
                 "  --guard-us N      hold payload within N us of a slot edge (default 1500)\n"
                 "  --udp-port N      UDP port to read video from (default 5600)\n"
-              : "  --udp-out H:P     where to send received payload (default 127.0.0.1:5600)\n");
+              : "  --udp-out H:P     where to send received payload (default 127.0.0.1:5600)\n"
+                "  --lead-us N       retune N us before the fitted slot edge, to cover the\n"
+                "                    air's TX latency (default 0; try 500-2000)\n");
 }
 
 inline Options parse_args(int argc, char **argv, bool air) {
@@ -135,6 +138,8 @@ inline Options parse_args(int argc, char **argv, bool air) {
         throw std::invalid_argument("--udp-out wants host:port");
       o.udp_host = s.substr(0, c);
       o.udp_port = std::atoi(s.c_str() + c + 1);
+    } else if (a == "--lead-us" && !air) {
+      o.lead_us = std::strtol(next().c_str(), nullptr, 0);
     } else if (a == "--vid") {
       o.vid = next();
     } else if (a == "--pid") {
@@ -155,6 +160,8 @@ inline Options parse_args(int argc, char **argv, bool air) {
     throw std::invalid_argument("empty --channels");
   if (o.slot_ms < 2)
     throw std::invalid_argument("--slot-ms must be >= 2");
+  if (o.lead_us < 0 || o.lead_us * 2 >= o.slot_ms * 1000)
+    throw std::invalid_argument("--lead-us must be >= 0 and < half a slot");
   if (o.guard_us < 0 || o.guard_us * 2 >= o.slot_ms * 1000)
     throw std::invalid_argument("--guard-us must be < half a slot");
   return o;
@@ -628,10 +635,10 @@ static int run_ground(int argc, char **argv) {
        w += 50)
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
 
-  logger->info("fpv_ground: {} channels, slot {} ms, {} hop, out {}:{}",
+  logger->info("fpv_ground: {} channels, slot {} ms, {} hop, out {}:{}, lead {} us",
                opt.channels.size(), opt.slot_ms,
                opt.seed.empty() ? "sequential" : "keyed", opt.udp_host,
-               opt.udp_port);
+               opt.udp_port, opt.lead_us);
 
   /* Acquire: sit on each channel for 2 rounds' worth of slots. The keyed
    * order visits every channel once per round, so the worst gap between two
@@ -693,10 +700,14 @@ static int run_ground(int argc, char **argv) {
         tracking = true;
         logger->info("hop: locked (epoch {:08x})", g_epoch.load());
       }
+      /* The marker's phase is stamped when the air builds the frame, but the
+       * frame airs later (USB + chip TX queue), so the fitted edge lags the
+       * real one. --lead-us moves our retune earlier by that much. */
       const long long anchor = g_anchor_us.load();
-      if (anchor > 0 && now >= anchor) {
+      const long long t = now + opt.lead_us;
+      if (anchor > 0 && t >= anchor) {
         const uint64_t slot = static_cast<uint64_t>(
-            (now - anchor) / static_cast<long long>(g_slot_us));
+            (t - anchor) / static_cast<long long>(g_slot_us));
         /* never step backwards on clock jitter */
         if (tuned_slot == UINT64_MAX || slot > tuned_slot) {
           retune(sched.channel(slot, opt.channels),
