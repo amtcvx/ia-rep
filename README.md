@@ -97,6 +97,12 @@ gst-launch-1.0 v4l2src device=/dev/video0 \
 ```
 List the camera's modes with `v4l2-ctl -d /dev/video0 --list-formats-ext`. If a camera outputs MJPEG, replace `video/x-raw,...` with `image/jpeg,width=...,height=...,framerate=30/1 ! jpegdec`. `config-interval=1` resends the stream headers (VPS/SPS/PPS) every second, so the ground player can start or restart at any time.
 
+Ground side (player for the camera stream, run next to `fpv ground`):
+```
+gst-launch-1.0 udpsrc port=5600 caps="application/x-rtp,media=video,clock-rate=90000,encoding-name=H265" \
+  ! rtph265depay ! h265parse ! avdec_h265 ! videoconvert ! autovideosink sync=false
+```
+
 ## Trace for analysis (`--trace`)
 Add `--trace FILE.csv` on either side to get one CSV row per slot:
 ```
