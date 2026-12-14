@@ -90,12 +90,13 @@ For H.264 instead, use `x264enc tune=zerolatency speed-preset=ultrafast bitrate=
 ## Camera (air side, GStreamer)
 A USB/V4L2 camera, H.265 with intra-refresh (no big keyframes, so lost packets heal as the refresh sweeps across the picture):
 ```
-gst-launch-1.0 v4l2src device=/dev/video0 ! video/x-raw,width=1280,height=720,framerate=30/1 \
+gst-launch-1.0 v4l2src device=/dev/video0 \
+  ! video/x-raw,format=YUY2,width=640,height=480,framerate=30/1 \
   ! videoconvert ! x265enc tune=zerolatency speed-preset=ultrafast bitrate=4000 key-int-max=30 \
-      option-string="repeat-headers=1:intra-refresh=1" \
+    option-string="repeat-headers=1:intra-refresh=1" \
   ! rtph265pay config-interval=1 mtu=1400 ! udpsink host=127.0.0.1 port=5600 sync=false
 ```
-If the camera outputs MJPEG, replace `video/x-raw,...` with `image/jpeg,width=1280,height=720,framerate=30/1 ! jpegdec`. List its modes with `v4l2-ctl -d /dev/video0 --list-formats-ext`. The sweeping band is the intra-refresh; raise `bitrate` to hide it, lower `key-int-max` to heal faster.
+This is the tested camera mode (YUY2 640x480@30). If a camera outputs MJPEG, replace `video/x-raw,...` with `image/jpeg,width=...,height=...,framerate=30/1 ! jpegdec`. List its modes with `v4l2-ctl -d /dev/video0 --list-formats-ext`. The sweeping band is the intra-refresh; raise `bitrate` to hide it, lower `key-int-max` to heal faster.
 
 ## Trace for analysis (`--trace`)
 Add `--trace FILE.csv` on either side to get one CSV row per slot:
