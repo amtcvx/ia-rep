@@ -60,32 +60,41 @@ sudo apt install -y git cmake build-essential pkg-config libusb-1.0-0-dev \
   gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav v4l-utils
 ```
 
-**2. Clone and build** (on 1–2 GB boards use `-j2` and add swap if the compiler gets killed)
+**2. Clone**
 
 The board usually has HTTPS but no GitHub SSH key, while the devourer submodule URL is SSH. Clone over HTTPS, point the submodule at HTTPS for this clone only, and skip `--recursive` (devourer's `reference/` submodules are not needed):
 ```
+mkdir -p ~/tmp && cd ~/tmp
 git clone https://github.com/amtcvx/ia-rep.git && cd ia-rep
 git config submodule.devourer.url https://github.com/OpenIPC/devourer.git
 git submodule update --init devourer
 ```
-Build libdevourer.a for Jaguar1 (RTL8812AU) only, then fpv against it:
+Already ran `git clone --recursive` and got `Permission denied (publickey)`? Just run the `git config` and `git submodule update` lines above inside the clone.
+Or, once per board, make every GitHub SSH URL use HTTPS: `git config --global url."https://github.com/".insteadOf "git@github.com:"`.
+
+On 1–2 GB boards add swap before building, or the compiler may get killed:
+`sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile`
+
+**3. CMake part 1: libdevourer.a, Jaguar1 (RTL8812AU) only**
 ```
-cd devourer
+cd ~/tmp/ia-rep/devourer
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DDEVOURER_8814=OFF \
   -DDEVOURER_JAGUAR2_8822B=OFF -DDEVOURER_JAGUAR2_8821C=OFF \
   -DDEVOURER_JAGUAR3_8822C=OFF -DDEVOURER_JAGUAR3_8822E=OFF \
   -DDEVOURER_8733B=OFF -DDEVOURER_KESTREL_8852B=OFF -DDEVOURER_KESTREL_8852C=OFF
 cmake --build build --target devourer -j2
-cd ..
+```
+Result: `devourer/build/libdevourer.a`.
+
+**4. CMake part 2: fpv against that library**
+```
+cd ~/tmp/ia-rep
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DDEVOURER_LIB=$PWD/devourer/build/libdevourer.a
 cmake --build build -j2
 ```
-Already ran `git clone --recursive` and got `Permission denied (publickey)`? Just run the `git config` and `git submodule update` lines above inside the clone.
-Or, once per board, make every GitHub SSH URL use HTTPS: `git config --global url."https://github.com/".insteadOf "git@github.com:"`.
+Result: `build/fpv`.
 
-Optional swap: `sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile`
-
-**3. USB access and kernel driver** — install the udev rule from Install step 4, then make sure no kernel driver claims the adapter (Radxa kernels may ship one):
+**5. USB access and kernel driver** — install the udev rule from Install step 4, then make sure no kernel driver claims the adapter (Radxa kernels may ship one):
 ```
 lsusb -t                       # Driver=... on the RTL8812AU line means a kernel driver holds it
 lsmod | grep -i -E '8812|88xx|rtw88'
@@ -93,13 +102,13 @@ echo -e "blacklist 88XXau\nblacklist 8812au\nblacklist rtw88_8812au" | sudo tee 
 sudo reboot
 ```
 
-**4. Stable timing** — the hop clock is software-timed, so keep the CPU from down-clocking:
+**6. Stable timing** — the hop clock is software-timed, so keep the CPU from down-clocking:
 ```
 echo performance | sudo tee /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor
 ```
 (Add it to `/etc/rc.local` or a systemd unit to survive reboots.)
 
-**5. Run**
+**7. Run**
 ```
 ./build/fpv air --seed 0123456789abcdef --channels 36,40,44,149 -v
 ```
