@@ -61,6 +61,18 @@ static constexpr size_t kHdr80211 = 24;
 static constexpr size_t kLinkHdr = 4;
 static constexpr size_t kMaxPayload = 3800;
 
+/* --trace: open the CSV and write its header; nullptr when tracing is off. */
+inline FILE *open_trace(const std::string &path, const char *header) {
+  if (path.empty())
+    return nullptr;
+  FILE *f = std::fopen(path.c_str(), "w");
+  if (!f)
+    throw std::runtime_error("cannot open --trace file " + path);
+  std::setvbuf(f, nullptr, _IOFBF, 1 << 16);
+  std::fprintf(f, "%s\n", header);
+  return f;
+}
+
 struct Options {
   std::vector<int> channels;  /* hopset, e.g. 149,153,157,161,165 */
   long slot_ms = 20;          /* dwell per channel */
@@ -72,6 +84,7 @@ struct Options {
   std::string vid = "0x0b05"; /* ASUS USB-AC56 */
   std::string pid = "0x17d2";
   bool verbose = false;
+  std::string trace;          /* per-slot CSV trace file, empty = off */
 };
 
 inline void usage(const char *argv0, bool air) {
@@ -83,7 +96,8 @@ inline void usage(const char *argv0, bool air) {
           "%s"
           "  --vid 0xNNNN      USB vendor id (default 0x0b05, ASUS USB-AC56)\n"
           "  --pid 0xNNNN      USB product id (default 0x17d2)\n"
-          "  -v                per-second stats on stderr\n",
+          "  -v                per-second stats on stderr\n"
+          "  --trace FILE      per-slot CSV trace (one row per dwell)\n",
           argv0,
           air ? "  --rate SPEC       on-air rate (default MCS3; e.g. MCS1, 6M, MCS2/40/SGI)\n"
                 "  --guard-us N      hold payload within N us of a slot edge (default 1500)\n"
@@ -127,6 +141,8 @@ inline Options parse_args(int argc, char **argv, bool air) {
       o.pid = next();
     } else if (a == "-v") {
       o.verbose = true;
+    } else if (a == "--trace") {
+      o.trace = next();
     } else if (a == "-h" || a == "--help") {
       usage(argv[0], air);
       std::exit(0);
@@ -313,6 +329,33 @@ static int run_air(int argc, char **argv) {
   uint64_t cur_slot = UINT64_MAX, last_tx_us = 0;
   uint8_t rxbuf[65536];
 
+  /* --trace: one row per slot, written when the slot closes. t_us is local
+   * time since start; slot numbers match the ground's trace row for row. */
+  FILE *trace = nullptr;
+  try {
+    trace = fhss::open_trace(
+        opt.trace, "t_us,slot,channel,switch_us,sent,bytes,fail,drop,toobig,queue");
+  } catch (const std::exception &e) {
+    logger->error("{}", e.what());
+    g_devourer_should_stop = true;
+    usb_thread.join();
+    return 2;
+  }
+  struct {
+    uint64_t t_us = 0, slot = 0;
+    int ch = 0;
+    long long sw = 0;
+    unsigned long sent = 0, bytes = 0, fail = 0, drop = 0, big = 0;
+  } ts;
+  auto trace_close_slot = [&](size_t qdepth) {
+    if (!trace || cur_slot == UINT64_MAX)
+      return;
+    std::fprintf(trace, "%llu,%llu,%d,%lld,%lu,%lu,%lu,%lu,%lu,%zu\n",
+                 (unsigned long long)ts.t_us, (unsigned long long)ts.slot,
+                 ts.ch, ts.sw, ts.sent, ts.bytes, ts.fail, ts.drop, ts.big,
+                 qdepth);
+  };
+
   /* stats */
   unsigned long n_sent = 0, n_fail = 0, n_drop = 0, n_hops = 0, n_big = 0;
   long long sw_sum = 0, sw_max = 0;
@@ -324,6 +367,7 @@ static int run_air(int argc, char **argv) {
 
     /* 1. hop at the slot boundary */
     if (slot != cur_slot) {
+      trace_close_slot(queue.size());
       const int ch = sched.channel(slot, opt.channels);
       const auto s0 = Clock::now();
       radio->FastRetune(static_cast<uint8_t>(ch), /*cache_rf=*/true);
@@ -335,6 +379,11 @@ static int run_air(int argc, char **argv) {
         sw_max = sw;
       ++n_hops;
       cur_slot = slot;
+      ts = {};
+      ts.t_us = us;
+      ts.slot = slot;
+      ts.ch = ch;
+      ts.sw = sw;
       us = now_us();
     }
 
@@ -345,11 +394,13 @@ static int run_air(int argc, char **argv) {
         break;
       if (static_cast<size_t>(r) > fhss::kMaxPayload) {
         ++n_big;
+        ++ts.big;
         continue;
       }
       if (queue.size() >= kQueueMax) {
         queue.pop_front();
         ++n_drop;
+        ++ts.drop;
       }
       queue.emplace_back(rxbuf, rxbuf + r);
     }
@@ -362,10 +413,14 @@ static int run_air(int argc, char **argv) {
     if (!in_guard) {
       while (!queue.empty()) {
         const auto &p = queue.front();
-        if (send_frame(p.data(), p.size()))
+        if (send_frame(p.data(), p.size())) {
           ++n_sent;
-        else
+          ++ts.sent;
+          ts.bytes += p.size();
+        } else {
           ++n_fail;
+          ++ts.fail;
+        }
         queue.pop_front();
         last_tx_us = now_us();
         const uint64_t ph = last_tx_us % slot_us;
@@ -399,6 +454,9 @@ static int run_air(int argc, char **argv) {
     }
   }
 
+  trace_close_slot(queue.size());
+  if (trace)
+    std::fclose(trace);
   g_devourer_should_stop = true;
   usb_thread.join();
   radio->Stop();
@@ -428,6 +486,10 @@ static std::atomic<uint32_t> g_epoch{0};
 static std::atomic<int> g_rx_any{0};
 static std::atomic<unsigned long> g_rx_payload{0}, g_rx_bytes{0},
     g_rx_crc{0}, g_rx_markers{0};
+/* Per-dwell counters for --trace, reset by the hop loop at each retune. */
+static std::atomic<unsigned long> g_d_frames{0}, g_d_payload{0}, g_d_bytes{0},
+    g_d_crc{0}, g_d_markers{0};
+static std::atomic<long> g_d_rssi{0}, g_d_snr{0};
 static int g_out_sock = -1;
 static sockaddr_in g_out_addr{};
 
@@ -443,8 +505,12 @@ static void on_packet(const Packet &pkt) {
   /* Only the FCS protects the marker and the payload: drop flagged frames. */
   if (pkt.RxAtrib.crc_err || pkt.RxAtrib.icv_err) {
     g_rx_crc.fetch_add(1, std::memory_order_relaxed);
+    g_d_crc.fetch_add(1, std::memory_order_relaxed);
     return;
   }
+  g_d_frames.fetch_add(1, std::memory_order_relaxed);
+  g_d_rssi.fetch_add(pkt.RxAtrib.rssi[0], std::memory_order_relaxed);
+  g_d_snr.fetch_add(pkt.RxAtrib.snr[0], std::memory_order_relaxed);
   if (pkt.RxAtrib.fcs_present && n >= 4)
     n -= 4;
 
@@ -469,6 +535,7 @@ static void on_packet(const Packet &pkt) {
     g_epoch.store(m.epoch);
     g_last_marker_us.store(now);
     g_rx_markers.fetch_add(1, std::memory_order_relaxed);
+    g_d_markers.fetch_add(1, std::memory_order_relaxed);
   }
 
   /* 2. payload */
@@ -482,6 +549,8 @@ static void on_packet(const Packet &pkt) {
          reinterpret_cast<sockaddr *>(&g_out_addr), sizeof(g_out_addr));
   g_rx_payload.fetch_add(1, std::memory_order_relaxed);
   g_rx_bytes.fetch_add(len, std::memory_order_relaxed);
+  g_d_payload.fetch_add(1, std::memory_order_relaxed);
+  g_d_bytes.fetch_add(len, std::memory_order_relaxed);
 }
 
 static int run_ground(int argc, char **argv) {
@@ -576,6 +645,46 @@ static int run_ground(int argc, char **argv) {
   unsigned long n_hops = 0, n_lost = 0;
   long long next_stat = steady_us() + 1000000;
 
+  /* --trace: one row per dwell, written at the next retune. slot is the air's
+   * slot number while locked (join with the air trace on it) and -1 while
+   * scanning. rssi/snr are path-A averages over the dwell's good frames. */
+  FILE *trace = nullptr;
+  try {
+    trace = fhss::open_trace(opt.trace,
+                             "t_us,slot,channel,state,retune_us,frames,payload,"
+                             "bytes,crc_drop,markers,rssi,snr");
+  } catch (const std::exception &e) {
+    logger->error("{}", e.what());
+    g_devourer_should_stop = true;
+  }
+  const long long t_start = steady_us();
+  struct {
+    long long t_us = -1, slot = -1, retune_us = 0;
+    int ch = 0;
+    bool lock = false;
+  } dw;
+  /* close the current dwell (if any), then retune and open the next one */
+  auto retune = [&](int ch, long long slot, bool lock, bool tune = true) {
+    const long long t0 = steady_us();
+    const unsigned long fr = g_d_frames.exchange(0), pl = g_d_payload.exchange(0),
+                        by = g_d_bytes.exchange(0), crc = g_d_crc.exchange(0),
+                        mk = g_d_markers.exchange(0);
+    const long rs = g_d_rssi.exchange(0), sn = g_d_snr.exchange(0);
+    if (trace && dw.t_us >= 0)
+      std::fprintf(trace, "%lld,%lld,%d,%s,%lld,%lu,%lu,%lu,%lu,%lu,%.1f,%.1f\n",
+                   dw.t_us, dw.slot, dw.ch, dw.lock ? "lock" : "scan",
+                   dw.retune_us, fr, pl, by, crc, mk,
+                   fr ? double(rs) / fr : 0.0, fr ? double(sn) / fr : 0.0);
+    if (tune)
+      radio->FastRetune(static_cast<uint8_t>(ch), true);
+    const long long t1 = steady_us();
+    dw.t_us = t0 - t_start;
+    dw.slot = slot;
+    dw.ch = ch;
+    dw.lock = lock;
+    dw.retune_us = t1 - t0;
+  };
+
   while (!g_devourer_should_stop && !rx_ended) {
     const long long now = steady_us();
     const long long last = g_last_marker_us.load();
@@ -590,8 +699,8 @@ static int run_ground(int argc, char **argv) {
             (now - anchor) / static_cast<long long>(g_slot_us));
         /* never step backwards on clock jitter */
         if (tuned_slot == UINT64_MAX || slot > tuned_slot) {
-          radio->FastRetune(
-              static_cast<uint8_t>(sched.channel(slot, opt.channels)), true);
+          retune(sched.channel(slot, opt.channels),
+                 static_cast<long long>(slot), true);
           tuned_slot = slot;
           ++n_hops;
         }
@@ -606,7 +715,7 @@ static int run_ground(int argc, char **argv) {
       }
       if (now >= next_scan) {
         scan = (scan + 1) % opt.channels.size();
-        radio->FastRetune(static_cast<uint8_t>(opt.channels[scan]), true);
+        retune(opt.channels[scan], -1, false);
         next_scan = now + acquire_us;
       }
     }
@@ -623,6 +732,10 @@ static int run_ground(int argc, char **argv) {
     std::this_thread::sleep_for(std::chrono::microseconds(200));
   }
 
+  if (trace) {
+    retune(dw.ch, -1, false, /*tune=*/false); /* flush the last dwell's row */
+    std::fclose(trace);
+  }
   radio->StopRxLoop();
   if (rx.joinable())
     rx.join();

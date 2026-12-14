@@ -86,6 +86,17 @@ gst-launch-1.0 udpsrc port=5600 \
 For H.264 instead, use `x264enc tune=zerolatency speed-preset=ultrafast bitrate=4000 key-int-max=30 ! rtph264pay config-interval=-1 mtu=1400` on the air side, and `encoding-name=H264 ... ! rtph264depay ! avdec_h264` on the ground side.
 `x265enc` comes from gst-plugins-bad and `x264enc` from gst-plugins-ugly; `avdec_*` comes from gst-libav. Keep `mtu` at 1400 so each RTP packet fits in one frame (fpv drops payloads over 3800 bytes).
 
+## Trace for analysis (`--trace`)
+Add `--trace FILE.csv` on either side to get one CSV row per slot:
+```
+./build/fpv air    ... --trace air.csv
+./build/fpv ground ... --trace ground.csv
+```
+- **air.csv:** `t_us,slot,channel,switch_us,sent,bytes,fail,drop,toobig,queue`
+- **ground.csv:** `t_us,slot,channel,state,retune_us,frames,payload,bytes,crc_drop,markers,rssi,snr`
+
+`slot` is the air's slot number on both sides (ground writes `-1` while scanning), so join the two files on `slot` to get delivery per slot and per channel. `t_us` is local time since start on each host. `rssi`/`snr` are path-A averages over the dwell's good frames. The file is written when fpv exits cleanly (Ctrl-C).
+
 ## Limits
 - There is no FEC and no encryption. Each lost frame is one lost RTP packet. Put wfb-ng's FEC, or your own, in front of `fpv air` if you need it.
 - The seed hides the hop order, but the marker frames are not authenticated. devourer's `hopset/` code (the adaptive mode in the demos) adds authenticated control and dropping bad channels.
