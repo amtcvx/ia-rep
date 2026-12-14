@@ -60,13 +60,19 @@ sudo apt install -y git cmake build-essential pkg-config libusb-1.0-0-dev \
   gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav v4l-utils
 ```
 
-**2. Clone and build** (same as Install above; on 1–2 GB boards use `-j2` and add swap if the compiler gets killed)
+**2. Clone and build** (on 1–2 GB boards use `-j2` and add swap if the compiler gets killed)
+
+The board usually has HTTPS but no GitHub SSH key, while the devourer submodule URL is SSH. Clone over HTTPS, point the submodule at HTTPS for this clone only, and skip `--recursive` (devourer's `reference/` submodules are not needed):
 ```
-git clone git@github.com:amtcvx/ia-rep.git && cd ia-rep
+git clone https://github.com/amtcvx/ia-rep.git && cd ia-rep
+git config submodule.devourer.url https://github.com/OpenIPC/devourer.git
 git submodule update --init devourer
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j2
 ```
+Already ran `git clone --recursive` and got `Permission denied (publickey)`? Just run the `git config` and `git submodule update` lines above inside the clone.
+Or, once per board, make every GitHub SSH URL use HTTPS: `git config --global url."https://github.com/".insteadOf "git@github.com:"`.
+
 Optional swap: `sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile`
 
 **3. USB access and kernel driver** — install the udev rule from Install step 4, then make sure no kernel driver claims the adapter (Radxa kernels may ship one):
