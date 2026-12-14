@@ -88,15 +88,14 @@ For H.264 instead, use `x264enc tune=zerolatency speed-preset=ultrafast bitrate=
 `x265enc` comes from gst-plugins-bad and `x264enc` from gst-plugins-ugly; `avdec_*` comes from gst-libav. Keep `mtu` at 1400 so each RTP packet fits in one frame (fpv drops payloads over 3800 bytes).
 
 ## Camera (air side, GStreamer)
-A USB/V4L2 camera, H.265 with intra-refresh (no big keyframes, so lost packets heal as the refresh sweeps across the picture):
+A USB/V4L2 camera (YUY2 640x480@30), H.265 with every frame a keyframe (`key-int-max=1`): a lost packet only damages the frame it belongs to, the next frame is clean.
 ```
 gst-launch-1.0 v4l2src device=/dev/video0 \
   ! video/x-raw,format=YUY2,width=640,height=480,framerate=30/1 \
-  ! videoconvert ! x265enc tune=zerolatency speed-preset=ultrafast bitrate=4000 key-int-max=30 \
-    option-string="repeat-headers=1:intra-refresh=1" \
-  ! rtph265pay config-interval=1 mtu=1400 ! udpsink host=127.0.0.1 port=5600 sync=false
+  ! videoconvert ! x265enc tune=zerolatency speed-preset=ultrafast bitrate=1000 key-int-max=1 \
+  ! rtph265pay mtu=1400 ! udpsink host=127.0.0.1 port=5600 sync=false
 ```
-This is the tested camera mode (YUY2 640x480@30). If a camera outputs MJPEG, replace `video/x-raw,...` with `image/jpeg,width=...,height=...,framerate=30/1 ! jpegdec`. List its modes with `v4l2-ctl -d /dev/video0 --list-formats-ext`. The sweeping band is the intra-refresh; raise `bitrate` to hide it, lower `key-int-max` to heal faster.
+List the camera's modes with `v4l2-ctl -d /dev/video0 --list-formats-ext`. If a camera outputs MJPEG, replace `video/x-raw,...` with `image/jpeg,width=...,height=...,framerate=30/1 ! jpegdec`. Start the ground player before the air pipeline: the stream headers (VPS/SPS/PPS) are sent only at the start unless you add `config-interval=1` to `rtph265pay`.
 
 ## Trace for analysis (`--trace`)
 Add `--trace FILE.csv` on either side to get one CSV row per slot:
