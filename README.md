@@ -46,18 +46,18 @@ Update devourer later with `git submodule update --remote devourer`.
 ## How the hopping works
 - **Hop order:** this is `devourer::HopSchedule`. With `--seed`, each round is a keyed SipHash permutation of `--channels`. Without a seed, it hops through the channels in order.
 - **Sync:** every frame carries a 29-byte `HopSyncMarker` with the slot number and the phase in µs. The ground fits the air's "slot 0" time from these markers and corrects it gradually (gain 1/4, at most ±2 ms per marker). When the air side has no video, it sends a marker-only frame 4 times per slot.
-- **Guard time:** the air side holds payload for `--guard-us` on each side of a slot edge (1.5 ms by default), so frames are not lost while the ground is still retuning.
+- **Guard time:** the air side holds payload for `--guard-us` on each side of a slot edge (2.5 ms by default), so frames are not lost while the ground is still retuning.
 - **Lost sync:** after 3 slots with no marker, the ground scans the channels again. It waits 2 rounds' worth of slots on each channel, which always catches the air side.
 - **Retune:** both sides use `FastRetune` (cached RF writes). The air side prints `switch_us` with `-v`.
 
 ## Run
 ```
 # air (drone)
-./fpv air --seed 0123456789abcdef --channels 149,153,157,161,165 --slot-ms 20 --rate MCS3 -v
+./fpv air --seed 0123456789abcdef --channels 36,40,44,149 --slot-ms 20 --rate MCS3 -v
 #   point majestic's stream output at udp://127.0.0.1:5600
 
 # ground
-./fpv ground --seed 0123456789abcdef --channels 149,153,157,161,165 --slot-ms 20 \
+./fpv ground --seed 0123456789abcdef --channels 36,40,44,149 --slot-ms 20 \
              --udp-out 127.0.0.1:5600 -v
 gst-launch-1.0 udpsrc port=5600 caps="application/x-rtp,media=video,encoding-name=H265" \
   ! rtph265depay ! avdec_h265 ! autovideosink sync=false
@@ -67,7 +67,7 @@ Both sides must use the same `--seed`, `--channels` and `--slot-ms`.
 ## Test without a camera (GStreamer test pattern)
 On the air machine, run `fpv air` in one terminal and the test pattern (H.265 RTP) in a second one:
 ```
-./build/fpv air --seed 0123456789abcdef --channels 149,153,157,161,165 --slot-ms 20 --rate MCS3 -v
+./build/fpv air --seed 0123456789abcdef --channels 36,40,44,149 --slot-ms 20 --rate MCS3 -v
 gst-launch-1.0 -v videotestsrc is-live=true pattern=ball \
   ! video/x-raw,width=1280,height=720,framerate=30/1 \
   ! x265enc tune=zerolatency speed-preset=ultrafast bitrate=4000 key-int-max=30 \
@@ -76,7 +76,7 @@ gst-launch-1.0 -v videotestsrc is-live=true pattern=ball \
 ```
 On the ground machine, run `fpv ground` in one terminal and the player in a second one:
 ```
-./build/fpv ground --seed 0123456789abcdef --channels 149,153,157,161,165 --slot-ms 20 \
+./build/fpv ground --seed 0123456789abcdef --channels 36,40,44,149 --slot-ms 20 \
                    --udp-out 127.0.0.1:5600 -v
 gst-launch-1.0 udpsrc port=5600 \
   caps="application/x-rtp,media=video,clock-rate=90000,encoding-name=H265" \
@@ -98,7 +98,7 @@ Add `--trace FILE.csv` on either side to get one CSV row per slot:
 `slot` is the air's slot number on both sides (ground writes `-1` while scanning), so join the two files on `slot` to get delivery per slot and per channel. `t_us` is local time since start on each host. `rssi`/`snr` are path-A averages over the dwell's good frames. The file is written when fpv exits cleanly (Ctrl-C).
 
 ## Tuning sync (`--lead-us`, ground)
-The ground fits the air's slot clock from markers stamped when each frame is built, but the frame goes on air later (USB + chip TX queue), so the ground's slot edge lags the air's. `--lead-us N` makes the ground retune N µs early. Start at 1000 and compare delivery in the trace; more than the real latency makes the ground leave the old channel too soon and lose the end of each slot instead.
+The ground fits the air's slot clock from markers stamped when each frame is built, but the frame goes on air later (USB + chip TX queue), so the ground's slot edge lags the air's. `--lead-us N` makes the ground retune N µs early (default 1000, which gave the best bench result). Compare delivery in the trace; more than the real latency makes the ground leave the old channel too soon and lose the end of each slot instead.
 
 ## Limits
 - There is no FEC and no encryption. Each lost frame is one lost RTP packet. Put wfb-ng's FEC, or your own, in front of `fpv air` if you need it.

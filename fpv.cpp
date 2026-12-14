@@ -4,8 +4,8 @@
  *   fpv air    [options]   drone: UDP in (e.g. majestic RTP) -> hopping radio
  *   fpv ground [options]   ground: hopping radio -> UDP out (video player)
  *
- *   fpv air    --seed 0123abcd --channels 149,153,157,161,165 --slot-ms 20 --rate MCS3 -v
- *   fpv ground --seed 0123abcd --channels 149,153,157,161,165 --slot-ms 20 --udp-out 127.0.0.1:5600 -v
+ *   fpv air    --seed 0123abcd --channels 36,40,44,149 --slot-ms 20 --rate MCS3 -v
+ *   fpv ground --seed 0123abcd --channels 36,40,44,149 --slot-ms 20 --udp-out 127.0.0.1:5600 -v
  *
  * On-air frame:
  *   radiotap (rate from --rate) | 802.11 mgmt hdr 24 B (probe-req, broadcast,
@@ -83,24 +83,24 @@ inline FILE *open_trace(const std::string &path, const char *header) {
 }
 
 struct Options {
-  std::vector<int> channels;  /* hopset, e.g. 149,153,157,161,165 */
+  std::vector<int> channels;  /* hopset, e.g. 36,40,44,149 */
   long slot_ms = 20;          /* dwell per channel */
   std::string seed;           /* hex; empty = sequential (public) order */
   std::string rate = "MCS3";  /* devourer TX-mode spec, e.g. MCS3, MCS1/40 */
-  long guard_us = 1500;       /* no payload this close to a slot edge (air) */
+  long guard_us = 2500;       /* no payload this close to a slot edge (air) */
   int udp_port = 5600;        /* air: listen port; ground: dest port */
   std::string udp_host = "127.0.0.1"; /* ground: dest host */
   std::string vid = "0x0b05"; /* ASUS USB-AC56 */
   std::string pid = "0x17d2";
   bool verbose = false;
   std::string trace;          /* per-slot CSV trace file, empty = off */
-  long lead_us = 0;           /* ground: retune this early vs the fitted slot edge */
+  long lead_us = 1000;         /* ground: retune this early vs the fitted slot edge */
 };
 
 inline void usage(const char *argv0, bool air) {
   fprintf(stderr,
           "usage: fpv %s [options]\n"
-          "  --channels LIST   hopset, devourer sweep syntax (default 149,153,157,161,165)\n"
+          "  --channels LIST   hopset, devourer sweep syntax (default 36,40,44,149)\n"
           "  --slot-ms N       dwell per channel in ms (default 20)\n"
           "  --seed HEX        shared secret, 1..32 hex digits (default: sequential hop)\n"
           "%s"
@@ -110,16 +110,16 @@ inline void usage(const char *argv0, bool air) {
           "  --trace FILE      per-slot CSV trace (one row per dwell)\n",
           argv0,
           air ? "  --rate SPEC       on-air rate (default MCS3; e.g. MCS1, 6M, MCS2/40/SGI)\n"
-                "  --guard-us N      hold payload within N us of a slot edge (default 1500)\n"
+                "  --guard-us N      hold payload within N us of a slot edge (default 2500)\n"
                 "  --udp-port N      UDP port to read video from (default 5600)\n"
               : "  --udp-out H:P     where to send received payload (default 127.0.0.1:5600)\n"
                 "  --lead-us N       retune N us before the fitted slot edge, to cover the\n"
-                "                    air's TX latency (default 0; try 500-2000)\n");
+                "                    air's TX latency (default 1000)\n");
 }
 
 inline Options parse_args(int argc, char **argv, bool air) {
   Options o;
-  o.channels = devourer::parse_sweep_spec("149,153,157,161,165");
+  o.channels = devourer::parse_sweep_spec("36,40,44,149");
   for (int i = 1; i < argc; ++i) {
     std::string a = argv[i];
     auto next = [&]() -> std::string {
