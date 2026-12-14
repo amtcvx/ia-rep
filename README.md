@@ -5,13 +5,6 @@
 - **`fpv air`** (drone) reads UDP datagrams, such as RTP from majestic, on `--udp-port`. It sends each datagram as one 802.11 frame and changes channel every `--slot-ms`.
 - **`fpv ground`** finds the air side's hop clock, then changes channel in step with it. It forwards each payload as UDP to `--udp-out`.
 
-## How the hopping works
-- **Hop order:** this is `devourer::HopSchedule`. With `--seed`, each round is a keyed SipHash permutation of `--channels`. Without a seed, it hops through the channels in order.
-- **Sync:** every frame carries a 29-byte `HopSyncMarker` with the slot number and the phase in µs. The ground fits the air's "slot 0" time from these markers and corrects it gradually (gain 1/4, at most ±2 ms per marker). When the air side has no video, it sends a marker-only frame 4 times per slot.
-- **Guard time:** the air side holds payload for `--guard-us` on each side of a slot edge (1.5 ms by default), so frames are not lost while the ground is still retuning.
-- **Lost sync:** after 3 slots with no marker, the ground scans the channels again. It waits 2 rounds' worth of slots on each channel, which always catches the air side.
-- **Retune:** both sides use `FastRetune` (cached RF writes). The air side prints `switch_us` with `-v`.
-
 ## Install
 You need git, cmake, a C++20 compiler, pkg-config and libusb-1.0-dev.
 
@@ -49,6 +42,13 @@ sudo udevadm control --reload-rules && sudo udevadm trigger   # then replug
 If a kernel driver holds the adapter (`lsusb -t` shows `Driver=...`), blacklist it, for example `rtw88_8812au`.
 
 Update devourer later with `git submodule update --remote devourer`.
+
+## How the hopping works
+- **Hop order:** this is `devourer::HopSchedule`. With `--seed`, each round is a keyed SipHash permutation of `--channels`. Without a seed, it hops through the channels in order.
+- **Sync:** every frame carries a 29-byte `HopSyncMarker` with the slot number and the phase in µs. The ground fits the air's "slot 0" time from these markers and corrects it gradually (gain 1/4, at most ±2 ms per marker). When the air side has no video, it sends a marker-only frame 4 times per slot.
+- **Guard time:** the air side holds payload for `--guard-us` on each side of a slot edge (1.5 ms by default), so frames are not lost while the ground is still retuning.
+- **Lost sync:** after 3 slots with no marker, the ground scans the channels again. It waits 2 rounds' worth of slots on each channel, which always catches the air side.
+- **Retune:** both sides use `FastRetune` (cached RF writes). The air side prints `switch_us` with `-v`.
 
 ## Run
 ```
