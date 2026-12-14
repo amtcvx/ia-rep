@@ -93,9 +93,9 @@ A USB/V4L2 camera (YUY2 640x480@30), H.265 with every frame a keyframe (`key-int
 gst-launch-1.0 v4l2src device=/dev/video0 \
   ! video/x-raw,format=YUY2,width=640,height=480,framerate=30/1 \
   ! videoconvert ! x265enc tune=zerolatency speed-preset=ultrafast bitrate=1000 key-int-max=1 \
-  ! rtph265pay mtu=1400 ! udpsink host=127.0.0.1 port=5600 sync=false
+  ! rtph265pay config-interval=1 mtu=1400 ! udpsink host=127.0.0.1 port=5600 sync=false
 ```
-List the camera's modes with `v4l2-ctl -d /dev/video0 --list-formats-ext`. If a camera outputs MJPEG, replace `video/x-raw,...` with `image/jpeg,width=...,height=...,framerate=30/1 ! jpegdec`. Start the ground player before the air pipeline: the stream headers (VPS/SPS/PPS) are sent only at the start unless you add `config-interval=1` to `rtph265pay`.
+List the camera's modes with `v4l2-ctl -d /dev/video0 --list-formats-ext`. If a camera outputs MJPEG, replace `video/x-raw,...` with `image/jpeg,width=...,height=...,framerate=30/1 ! jpegdec`. `config-interval=1` resends the stream headers (VPS/SPS/PPS) every second, so the ground player can start or restart at any time.
 
 ## Trace for analysis (`--trace`)
 Add `--trace FILE.csv` on either side to get one CSV row per slot:
