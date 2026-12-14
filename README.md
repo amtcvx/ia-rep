@@ -67,7 +67,17 @@ The board usually has HTTPS but no GitHub SSH key, while the devourer submodule 
 git clone https://github.com/amtcvx/ia-rep.git && cd ia-rep
 git config submodule.devourer.url https://github.com/OpenIPC/devourer.git
 git submodule update --init devourer
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+```
+Build libdevourer.a for Jaguar1 (RTL8812AU) only, then fpv against it:
+```
+cd devourer
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DDEVOURER_8814=OFF \
+  -DDEVOURER_JAGUAR2_8822B=OFF -DDEVOURER_JAGUAR2_8821C=OFF \
+  -DDEVOURER_JAGUAR3_8822C=OFF -DDEVOURER_JAGUAR3_8822E=OFF \
+  -DDEVOURER_8733B=OFF -DDEVOURER_KESTREL_8852B=OFF -DDEVOURER_KESTREL_8852C=OFF
+cmake --build build --target devourer -j2
+cd ..
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DDEVOURER_LIB=$PWD/devourer/build/libdevourer.a
 cmake --build build -j2
 ```
 Already ran `git clone --recursive` and got `Permission denied (publickey)`? Just run the `git config` and `git submodule update` lines above inside the clone.
