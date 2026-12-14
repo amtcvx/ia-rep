@@ -105,6 +105,15 @@ gst-launch-1.0 udpsrc port=5600 caps="application/x-rtp,media=video,clock-rate=9
   ! rtph265depay ! h265parse ! avdec_h265 ! videoconvert ! autovideosink sync=false
 ```
 
+### Radxa ZERO 3W air (hardware H.265 encoder)
+On the Radxa ZERO 3W the Rockchip MPP encoder (`mpph265enc`) replaces `x265enc`:
+```
+gst-launch-1.0 v4l2src device=/dev/video0 io-mode=dmabuf \
+  ! video/x-raw,format=I420,width=640,height=480,framerate=30/1 \
+  ! mpph265enc ! rtph265pay name=pay0 pt=96 config-interval=-1 mtu=1400 ! udpsink port=5600 host=127.0.0.1
+```
+The ground side uses the same player as above.
+
 ## Trace for analysis (`--trace`)
 Add `--trace FILE.csv` on either side to get one CSV row per slot:
 ```
