@@ -90,8 +90,8 @@ struct Options {
   long guard_us = 2500;       /* no payload this close to a slot edge (air) */
   int udp_port = 5600;        /* air: listen port; ground: dest port */
   std::string udp_host = "127.0.0.1"; /* ground: dest host */
-  std::string vid = "0x0b05"; /* ASUS USB-AC56 */
-  std::string pid = "0x17d2";
+  std::string vid;            /* empty = auto-detect a known adapter */
+  std::string pid;
   bool verbose = false;
   std::string trace;          /* per-slot CSV trace file, empty = off */
   long lead_us = 1000;         /* ground: retune this early vs the fitted slot edge */
@@ -104,8 +104,8 @@ inline void usage(const char *argv0, bool air) {
           "  --slot-ms N       dwell per channel in ms (default 20)\n"
           "  --seed HEX        shared secret, 1..32 hex digits (default: sequential hop)\n"
           "%s"
-          "  --vid 0xNNNN      USB vendor id (default 0x0b05, ASUS USB-AC56)\n"
-          "  --pid 0xNNNN      USB product id (default 0x17d2)\n"
+          "  --vid 0xNNNN      USB vendor id  (default: auto, 0b05:17d2 ASUS USB-AC56\n"
+          "  --pid 0xNNNN      USB product id  or 0bda:8812 RTL8812AU)\n"
           "  -v                per-second stats on stderr\n"
           "  --trace FILE      per-slot CSV trace (one row per dwell)\n",
           argv0,
@@ -184,9 +184,47 @@ inline devourer::HopSchedule make_schedule(const Options &o) {
 
 /* devourer's open_selected_usb reads DEVOURER_VID / DEVOURER_PID; let the
  * command line set them unless the environment already does. */
-inline void export_usb_ids(const Options &o) {
-  setenv("DEVOURER_VID", o.vid.c_str(), 0);
-  setenv("DEVOURER_PID", o.pid.c_str(), 0);
+/* Known RTL8812AU (Jaguar1) adapters, tried in this order. */
+struct UsbId {
+  uint16_t vid, pid;
+  const char *name;
+};
+static constexpr UsbId kKnownAdapters[] = {
+    {0x0b05, 0x17d2, "ASUS USB-AC56"},
+    {0x0bda, 0x8812, "Realtek RTL8812AU"},
+};
+
+/* devourer's open_selected_usb reads DEVOURER_VID / DEVOURER_PID. --vid/--pid
+ * (or those env vars) win; otherwise pick the first known adapter plugged in. */
+inline void export_usb_ids(const Options &o, libusb_context *ctx) {
+  if (!o.vid.empty())
+    setenv("DEVOURER_VID", o.vid.c_str(), 1);
+  if (!o.pid.empty())
+    setenv("DEVOURER_PID", o.pid.c_str(), 1);
+  if (std::getenv("DEVOURER_VID") || std::getenv("DEVOURER_PID"))
+    return;
+  libusb_device **list = nullptr;
+  const ssize_t n = libusb_get_device_list(ctx, &list);
+  for (const auto &k : kKnownAdapters) {
+    for (ssize_t i = 0; i < n; ++i) {
+      libusb_device_descriptor dd{};
+      if (libusb_get_device_descriptor(list[i], &dd) == 0 &&
+          dd.idVendor == k.vid && dd.idProduct == k.pid) {
+        char v[8], p[8];
+        std::snprintf(v, sizeof v, "0x%04x", k.vid);
+        std::snprintf(p, sizeof p, "0x%04x", k.pid);
+        setenv("DEVOURER_VID", v, 1);
+        setenv("DEVOURER_PID", p, 1);
+        std::fprintf(stderr, "fpv: using %s (%04x:%04x)\n", k.name, k.vid, k.pid);
+        libusb_free_device_list(list, 1);
+        return;
+      }
+    }
+  }
+  if (list)
+    libusb_free_device_list(list, 1);
+  std::fprintf(stderr, "fpv: no known adapter found (0b05:17d2, 0bda:8812); "
+                       "trying devourer's default Realtek list\n");
 }
 
 } // namespace fhss
@@ -217,7 +255,6 @@ static int run_air(int argc, char **argv) {
     fprintf(stderr, "fpv_air: %s\n", e.what());
     return 2;
   }
-  fhss::export_usb_ids(opt);
   const devourer::HopSchedule sched = fhss::make_schedule(opt);
   const uint64_t slot_us = static_cast<uint64_t>(opt.slot_ms) * 1000;
 
@@ -248,6 +285,7 @@ static int run_air(int argc, char **argv) {
   if (libusb_init(&ctx) < 0)
     return 1;
   session.adopt_context(ctx);
+  fhss::export_usb_ids(opt, ctx);
   libusb_device_handle *handle = open_selected_usb(
       ctx, logger, kDefaultPids, sizeof(kDefaultPids) / sizeof(kDefaultPids[0]));
   if (!handle)
@@ -600,7 +638,6 @@ static int run_ground(int argc, char **argv) {
     fprintf(stderr, "fpv_ground: %s\n", e.what());
     return 2;
   }
-  fhss::export_usb_ids(opt);
   const devourer::HopSchedule sched = fhss::make_schedule(opt);
   g_fp = sched.fingerprint();
   g_slot_us = static_cast<uint64_t>(opt.slot_ms) * 1000;
@@ -624,6 +661,7 @@ static int run_ground(int argc, char **argv) {
   if (libusb_init(&ctx) < 0)
     return 1;
   session.adopt_context(ctx);
+  fhss::export_usb_ids(opt, ctx);
   libusb_device_handle *handle = open_selected_usb(
       ctx, logger, kDefaultPids, sizeof(kDefaultPids) / sizeof(kDefaultPids[0]));
   if (!handle)

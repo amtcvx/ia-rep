@@ -1,6 +1,6 @@
 # fpv-fhss: an FHSS video link on libdevourer
 
-`fpv.cpp` is one program built on libdevourer for an RTL8812AU (Jaguar1) adapter. The defaults are set for the ASUS USB-AC56 (0b05:17d2).
+`fpv.cpp` is one program built on libdevourer for an RTL8812AU (Jaguar1) adapter. It finds an ASUS USB-AC56 (0b05:17d2) or a plain Realtek RTL8812AU (0bda:8812) on its own; `--vid/--pid` pick another one.
 
 - **`fpv air`** (drone) reads UDP datagrams, such as H.265 RTP from a GStreamer camera pipeline, on `--udp-port`. It sends each datagram as one 802.11 frame and changes channel every `--slot-ms`.
 - **`fpv ground`** finds the air side's hop clock, then changes channel in step with it. It forwards each payload as UDP to `--udp-out`.
@@ -33,10 +33,12 @@ cmake --build build -j
 ```
 This makes one binary, `build/fpv`. Leaving out `-DDEVOURER_LIB` also works: CMake then builds a Jaguar1-only library from the submodule itself.
 
-**4. USB access without sudo** (ASUS USB-AC56)
+**4. USB access without sudo** (ASUS USB-AC56 and RTL8812AU)
 ```
-echo 'SUBSYSTEM=="usb", ATTR{idVendor}=="0b05", ATTR{idProduct}=="17d2", MODE="0666"' \
-  | sudo tee /etc/udev/rules.d/99-openipc-devourer.rules
+sudo tee /etc/udev/rules.d/99-openipc-devourer.rules <<'EOF'
+SUBSYSTEM=="usb", ATTR{idVendor}=="0b05", ATTR{idProduct}=="17d2", MODE="0666"
+SUBSYSTEM=="usb", ATTR{idVendor}=="0bda", ATTR{idProduct}=="8812", MODE="0666"
+EOF
 sudo udevadm control --reload-rules && sudo udevadm trigger   # then replug
 ```
 If a kernel driver holds the adapter (`lsusb -t` shows `Driver=...`), blacklist it, for example `rtw88_8812au`.
