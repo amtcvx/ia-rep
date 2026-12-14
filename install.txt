@@ -9,3 +9,5 @@ cp ground.csv traces/run1_ground.csv
 git add traces && git commit -m "trace run1 ground" && git pull --rebase && git push
 
 DEVOURER_RX_KEEP_CORRUPTED=1 ./build/fpv ground --seed 0123456789abcdef --channels 149,153,157,165 --slot-ms 20 --udp-out 127.0.0.1:5600 --lead-us 1000 --trace ground.csv
+
+./build/fpv air --seed 0123456789abcdef --channels 149,153,157,165 --slot-ms 20 --rate MCS3 --guard-us 3000 --trace air.csv
