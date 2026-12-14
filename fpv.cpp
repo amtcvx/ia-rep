@@ -1,7 +1,7 @@
 /* fpv.cpp - FHSS FPV video link on libdevourer (RTL8812AU / Jaguar1), both
  * ends in one binary.
  *
- *   fpv air    [options]   drone: UDP in (e.g. majestic RTP) -> hopping radio
+ *   fpv air    [options]   drone: UDP in (e.g. GStreamer RTP) -> hopping radio
  *   fpv ground [options]   ground: hopping radio -> UDP out (video player)
  *
  *   fpv air    --seed 0123abcd --channels 36,40,44,149 --slot-ms 20 --rate MCS3 -v

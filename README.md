@@ -2,7 +2,7 @@
 
 `fpv.cpp` is one program built on libdevourer for an RTL8812AU (Jaguar1) adapter. The defaults are set for the ASUS USB-AC56 (0b05:17d2).
 
-- **`fpv air`** (drone) reads UDP datagrams, such as RTP from majestic, on `--udp-port`. It sends each datagram as one 802.11 frame and changes channel every `--slot-ms`.
+- **`fpv air`** (drone) reads UDP datagrams, such as H.265 RTP from a GStreamer camera pipeline, on `--udp-port`. It sends each datagram as one 802.11 frame and changes channel every `--slot-ms`.
 - **`fpv ground`** finds the air side's hop clock, then changes channel in step with it. It forwards each payload as UDP to `--udp-out`.
 
 ## Install
@@ -54,7 +54,7 @@ Update devourer later with `git submodule update --remote devourer`.
 ```
 # air (drone)
 ./fpv air --seed 0123456789abcdef --channels 36,40,44,149 --slot-ms 20 --rate MCS3 -v
-#   point majestic's stream output at udp://127.0.0.1:5600
+#   feed it RTP on udp://127.0.0.1:5600, e.g. the camera pipeline below
 
 # ground
 ./fpv ground --seed 0123456789abcdef --channels 36,40,44,149 --slot-ms 20 \
@@ -71,7 +71,8 @@ On the air machine, run `fpv air` in one terminal and the test pattern (H.265 RT
 gst-launch-1.0 -v videotestsrc is-live=true pattern=ball \
   ! video/x-raw,width=1280,height=720,framerate=30/1 \
   ! x265enc tune=zerolatency speed-preset=ultrafast bitrate=4000 key-int-max=30 \
-  ! rtph265pay config-interval=-1 mtu=1400 \
+      option-string="repeat-headers=1:intra-refresh=1" \
+  ! rtph265pay config-interval=1 mtu=1400 \
   ! udpsink host=127.0.0.1 port=5600 sync=false
 ```
 On the ground machine, run `fpv ground` in one terminal and the player in a second one:
@@ -80,11 +81,21 @@ On the ground machine, run `fpv ground` in one terminal and the player in a seco
                    --udp-out 127.0.0.1:5600 -v
 gst-launch-1.0 udpsrc port=5600 \
   caps="application/x-rtp,media=video,clock-rate=90000,encoding-name=H265" \
-  ! rtpjitterbuffer latency=50 ! rtph265depay ! avdec_h265 ! videoconvert \
+  ! rtpjitterbuffer latency=50 ! rtph265depay ! h265parse ! avdec_h265 ! videoconvert \
   ! autovideosink sync=false
 ```
 For H.264 instead, use `x264enc tune=zerolatency speed-preset=ultrafast bitrate=4000 key-int-max=30 ! rtph264pay config-interval=-1 mtu=1400` on the air side, and `encoding-name=H264 ... ! rtph264depay ! avdec_h264` on the ground side.
 `x265enc` comes from gst-plugins-bad and `x264enc` from gst-plugins-ugly; `avdec_*` comes from gst-libav. Keep `mtu` at 1400 so each RTP packet fits in one frame (fpv drops payloads over 3800 bytes).
+
+## Camera (air side, GStreamer)
+A USB/V4L2 camera, H.265 with intra-refresh (no big keyframes, so lost packets heal as the refresh sweeps across the picture):
+```
+gst-launch-1.0 v4l2src device=/dev/video0 ! video/x-raw,width=1280,height=720,framerate=30/1 \
+  ! videoconvert ! x265enc tune=zerolatency speed-preset=ultrafast bitrate=4000 key-int-max=30 \
+      option-string="repeat-headers=1:intra-refresh=1" \
+  ! rtph265pay config-interval=1 mtu=1400 ! udpsink host=127.0.0.1 port=5600 sync=false
+```
+If the camera outputs MJPEG, replace `video/x-raw,...` with `image/jpeg,width=1280,height=720,framerate=30/1 ! jpegdec`. List its modes with `v4l2-ctl -d /dev/video0 --list-formats-ext`. The sweeping band is the intra-refresh; raise `bitrate` to hide it, lower `key-int-max` to heal faster.
 
 ## Trace for analysis (`--trace`)
 Add `--trace FILE.csv` on either side to get one CSV row per slot:
