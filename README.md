@@ -12,17 +12,43 @@
 - **Lost sync:** after 3 slots with no marker, the ground scans the channels again. It waits 2 rounds' worth of slots on each channel, which always catches the air side.
 - **Retune:** both sides use `FastRetune` (cached RF writes). The air side prints `switch_us` with `-v`.
 
-## Build
-The build makes one binary, `build/fpv`.
+## Install
+You need git, cmake, a C++20 compiler, pkg-config and libusb-1.0-dev.
+
+**1. Clone with the devourer submodule**
 ```
-git clone git@github.com:amtcvx/ia-rep.git
-cd ia-rep && git submodule update --init devourer   # NOT --recursive: devourer's reference/ submodules are not needed
-cmake -S . -B build \
-      -DDEVOURER_LIB=/path/to/libdevourer.a     # omit to build the lib from the submodule (Jaguar1 only)
+git clone --recursive git@github.com:amtcvx/ia-rep.git
+cd ia-rep
+```
+Over SSH, devourer itself clones fine. devourer's own `reference/` submodules (vendor driver copies, not used by the build) use HTTPS and may fail when port 443 is blocked; that is harmless. To skip them, clone without `--recursive` and run `git submodule update --init devourer`.
+
+**2. Build libdevourer.a for Jaguar1 (RTL8812AU) only**
+```
+cd devourer
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DDEVOURER_8814=OFF \
+  -DDEVOURER_JAGUAR2_8822B=OFF -DDEVOURER_JAGUAR2_8821C=OFF \
+  -DDEVOURER_JAGUAR3_8822C=OFF -DDEVOURER_JAGUAR3_8822E=OFF \
+  -DDEVOURER_8733B=OFF -DDEVOURER_KESTREL_8852B=OFF -DDEVOURER_KESTREL_8852C=OFF
+cmake --build build --target devourer -j
+cd ..
+```
+
+**3. Build fpv against it**
+```
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DDEVOURER_LIB=$PWD/devourer/build/libdevourer.a
 cmake --build build -j
 ```
-Update devourer with `git submodule update --remote devourer`.
-You need libusb-1.0-dev, pkg-config and a C++20 compiler.
+This makes one binary, `build/fpv`. Leaving out `-DDEVOURER_LIB` also works: CMake then builds a Jaguar1-only library from the submodule itself.
+
+**4. USB access without sudo** (ASUS USB-AC56)
+```
+echo 'SUBSYSTEM=="usb", ATTR{idVendor}=="0b05", ATTR{idProduct}=="17d2", MODE="0666"' \
+  | sudo tee /etc/udev/rules.d/99-openipc-devourer.rules
+sudo udevadm control --reload-rules && sudo udevadm trigger   # then replug
+```
+If a kernel driver holds the adapter (`lsusb -t` shows `Driver=...`), blacklist it, for example `rtw88_8812au`.
+
+Update devourer later with `git submodule update --remote devourer`.
 
 ## Run
 ```
