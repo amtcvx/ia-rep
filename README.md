@@ -15,8 +15,8 @@
 ## Build
 The build makes one binary, `build/fpv`.
 ```
-git clone --recursive git@github.com:amtcvx/ia-rep.git   # devourer comes in as a submodule
-cd ia-rep
+git clone git@github.com:amtcvx/ia-rep.git
+cd ia-rep && git submodule update --init devourer   # NOT --recursive: devourer's reference/ submodules are not needed
 cmake -S . -B build \
       -DDEVOURER_LIB=/path/to/libdevourer.a     # omit to build the lib from the submodule (Jaguar1 only)
 cmake --build build -j
