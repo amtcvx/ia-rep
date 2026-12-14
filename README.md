@@ -65,19 +65,19 @@ gst-launch-1.0 udpsrc port=5600 caps="application/x-rtp,media=video,encoding-nam
 Both sides must use the same `--seed`, `--channels` and `--slot-ms`.
 
 ## Test without a camera (GStreamer test pattern)
-On the air machine, start `fpv air`, then feed it a test pattern encoded as H.265 RTP:
+On the air machine, run `fpv air` in one terminal and the test pattern (H.265 RTP) in a second one:
 ```
-./build/fpv air --seed 0123456789abcdef --channels 149,153,157,161,165 --slot-ms 20 --rate MCS3 -v &
+./build/fpv air --seed 0123456789abcdef --channels 149,153,157,161,165 --slot-ms 20 --rate MCS3 -v
 gst-launch-1.0 -v videotestsrc is-live=true pattern=ball \
   ! video/x-raw,width=1280,height=720,framerate=30/1 \
   ! x265enc tune=zerolatency speed-preset=ultrafast bitrate=4000 key-int-max=30 \
   ! rtph265pay config-interval=-1 mtu=1400 \
   ! udpsink host=127.0.0.1 port=5600 sync=false
 ```
-On the ground machine:
+On the ground machine, run `fpv ground` in one terminal and the player in a second one:
 ```
 ./build/fpv ground --seed 0123456789abcdef --channels 149,153,157,161,165 --slot-ms 20 \
-                   --udp-out 127.0.0.1:5600 -v &
+                   --udp-out 127.0.0.1:5600 -v
 gst-launch-1.0 udpsrc port=5600 \
   caps="application/x-rtp,media=video,clock-rate=90000,encoding-name=H265" \
   ! rtpjitterbuffer latency=50 ! rtph265depay ! avdec_h265 ! videoconvert \
