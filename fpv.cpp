@@ -61,6 +61,15 @@ static constexpr size_t kHdr80211 = 24;
 static constexpr size_t kLinkHdr = 4;
 static constexpr size_t kMaxPayload = 3800;
 
+/* The first FastRetune to each channel is cold (~45 ms on Jaguar1: the RF
+ * cache is empty). Visit every channel once before the slot clock starts so
+ * no live slot pays that. Ends on `park`. */
+inline void prewarm(IRadio *radio, const std::vector<int> &channels, int park) {
+  for (int ch : channels)
+    radio->FastRetune(static_cast<uint8_t>(ch), true);
+  radio->FastRetune(static_cast<uint8_t>(park), true);
+}
+
 /* --trace: open the CSV and write its header; nullptr when tracing is off. */
 inline FILE *open_trace(const std::string &path, const char *header) {
   if (path.empty())
@@ -285,6 +294,8 @@ static int run_air(int argc, char **argv) {
   }
   radio->SetTxMode(mode);
 
+  static uint8_t rxbuf_stale[65536];
+
   /* Frozen frame prefix: radiotap + 802.11 header. Payload and marker are
    * appended per frame. */
   std::vector<uint8_t> prefix = devourer::build_stream_radiotap(mode, true);
@@ -294,6 +305,19 @@ static int run_air(int argc, char **argv) {
     std::memcpy(h + 10, fhss::kLinkSa, 6);
     std::memcpy(h + 16, fhss::kLinkSa, 6);
     prefix.insert(prefix.end(), h, h + sizeof(h));
+  }
+
+  /* Startup: warm the retune cache, then throw away whatever video piled up
+   * in the socket while the chip was initialising. Airing that backlog at
+   * slot 0 (run4: 239 frames, 292 drops) delayed every marker behind it, and
+   * the ground fitted its clock to those late markers. */
+  fhss::prewarm(radio, opt.channels, sched.channel(0, opt.channels));
+  {
+    unsigned long stale = 0;
+    while (recv(sock, rxbuf_stale, sizeof(rxbuf_stale), MSG_DONTWAIT) >= 0)
+      ++stale;
+    if (stale)
+      logger->info("fpv_air: dropped {} stale UDP packets from startup", stale);
   }
 
   const auto t0 = Clock::now();
@@ -530,10 +554,18 @@ static void on_packet(const Packet &pkt) {
     const long long observed = now - static_cast<long long>(m.phase_us) -
                                static_cast<long long>(m.slot * g_slot_us);
     long long anchor = g_anchor_us.load();
-    if (!anchor || g_epoch.load() != m.epoch) {
+    /* Consecutive markers that disagree with the fit by more than 2 ms. One
+     * is jitter (a frame that sat in the air's queue); three in a row means
+     * the fit is wrong, e.g. it was taken from a startup backlog, and slewing
+     * 0.5 ms per marker would take seconds. Snap instead. */
+    static int far_run = 0;
+    const long long err = anchor ? observed - anchor : 0;
+    far_run = (err > 2000 || err < -2000) ? far_run + 1 : 0;
+    if (!anchor || g_epoch.load() != m.epoch || far_run >= 3) {
       anchor = observed;
+      far_run = 0;
     } else {
-      long long e = observed - anchor;
+      long long e = err;
       if (e > 2000) e = 2000;
       if (e < -2000) e = -2000;
       anchor += e / 4;
@@ -635,6 +667,9 @@ static int run_ground(int argc, char **argv) {
        w += 50)
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
 
+  if (!rx_ended && !g_devourer_should_stop)
+    fhss::prewarm(radio, opt.channels, opt.channels[0]);
+
   logger->info("fpv_ground: {} channels, slot {} ms, {} hop, out {}:{}, lead {} us",
                opt.channels.size(), opt.slot_ms,
                opt.seed.empty() ? "sequential" : "keyed", opt.udp_host,
@@ -722,6 +757,9 @@ static int run_ground(int argc, char **argv) {
         tuned_slot = UINT64_MAX;
         ++n_lost;
         logger->warn("hop: lost sync, scanning");
+        /* Re-anchor from the first marker heard while scanning rather than
+         * slewing a fit that just failed. */
+        g_anchor_us.store(0);
         next_scan = now;
       }
       if (now >= next_scan) {
