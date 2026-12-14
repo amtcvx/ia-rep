@@ -12,8 +12,8 @@ Ideas for the next steps, roughly in order of value. Tracked as GitHub issues.
    phase of every frame, to see exactly where in the slot losses happen.
 4. **Adaptive hopset.** Drop channels whose delivery falls (and probe them back), using
    devourer's `hopset/` code (authenticated commits from the air, proposals from the ground).
-5. **Uplink.** Ground → air low-rate channel (MAVLink / RC / hopset feedback) in a reserved
-   part of each slot.
+5. **Uplink.** First step done: `fpv_ssh` (TUN, IP both ways, for ssh). Next: MAVLink / RC /
+   hopset feedback over it, and a reserved uplink window per slot if contention shows in traces.
 6. **Run as a service.** `config/systemd/fpv-air.service` + `fpv-camera.service` for boot-time
    start on the Radxa ZERO 3W; a matching ground unit with the player.
 7. **Rate / power tuning.** Sweep `--rate` (MCS1..MCS4) and TX power against delivery with the

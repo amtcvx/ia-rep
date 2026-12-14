@@ -9,6 +9,7 @@
 | Path | What |
 |---|---|
 | `src/fpv.cpp` | the program (`fpv air` / `fpv ground`) |
+| `src/fpv_ssh.cpp` | fpv + a two-way IP link over the radio, for ssh to the drone |
 | `devourer/` | OpenIPC devourer (git submodule, libdevourer) |
 | `config/udev/` | udev rule for the adapters (no sudo) |
 | `config/modprobe/` | kernel-driver blacklist |
@@ -124,6 +125,22 @@ gst-launch-1.0 v4l2src device=/dev/video0 io-mode=dmabuf \
   ! mpph265enc ! rtph265pay name=pay0 pt=96 config-interval=-1 mtu=1400 ! udpsink port=5600 host=127.0.0.1
 ```
 The ground side uses the same player as above. To start everything at boot on the Radxa, see `config/systemd/` (`fpv-air.service`, `fpv-camera.service`, and `rkaiq_3A.service` for a MIPI camera): copy to `/etc/systemd/system/`, edit paths and seed, `sudo systemctl daemon-reload && sudo systemctl enable --now fpv-air fpv-camera`.
+
+## SSH to the drone over the link (`fpv_ssh`)
+`fpv_ssh` is `fpv` plus a bi-directional IP link: both sides create a TUN interface and carry its packets over the hopping radio, so ordinary `ssh` (and anything else over IP) works between them. Video is unchanged.
+
+- **Air → ground:** IP packets ride in the air's slots, ahead of video.
+- **Ground → air:** the ground transmits only while locked, inside the current slot and clear of both edges (`--guard-us`). Both adapters now transmit and receive (half duplex; the chip's carrier sense avoids talking over each other). TCP retransmits what the radio drops.
+- Needs root (or `CAP_NET_ADMIN`) for the TUN.
+
+```
+# air (drone)
+sudo ./build/fpv_ssh air    --seed 0123456789abcdef -v        # fpv0 = 10.5.0.2
+# ground
+sudo ./build/fpv_ssh ground --seed 0123456789abcdef -v        # fpv0 = 10.5.0.1
+ssh radxa@10.5.0.2
+```
+Options on top of fpv's: `--tun NAME` (default `fpv0`, `off` = video only), `--tun-addr CIDR` (default air `10.5.0.2/24`, ground `10.5.0.1/24`), `--tun-mtu N` (default 1400). `--rate` and `--guard-us` apply to both sides. With `-v`, each side also prints `ip up/down` packet counters. Use `fpv_ssh` on **both** sides (it does not interoperate with plain `fpv` for the IP part).
 
 ## Trace for analysis (`--trace`)
 Add `--trace FILE.csv` on either side to get one CSV row per slot, then analyse with `tools/trace_analyze.py traces/runN` (one run in detail) or `tools/trace_analyze.py traces/run*_air.csv` (one line per run):

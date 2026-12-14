@@ -21,4 +21,6 @@ jobs:
         run: |
           ./build/fpv air --help
           ./build/fpv ground --help
+          ./build/fpv_ssh air --help
+          ./build/fpv_ssh ground --help
           python3 tools/trace_analyze.py traces/run9
