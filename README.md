@@ -64,6 +64,28 @@ gst-launch-1.0 udpsrc port=5600 caps="application/x-rtp,media=video,encoding-nam
 ```
 Both sides must use the same `--seed`, `--channels` and `--slot-ms`.
 
+## Test without a camera (GStreamer test pattern)
+On the air machine, start `fpv air`, then feed it a test pattern encoded as H.265 RTP:
+```
+./build/fpv air --seed 0123456789abcdef --channels 149,153,157,161,165 --slot-ms 20 --rate MCS3 -v &
+gst-launch-1.0 -v videotestsrc is-live=true pattern=ball \
+  ! video/x-raw,width=1280,height=720,framerate=30/1 \
+  ! x265enc tune=zerolatency speed-preset=ultrafast bitrate=4000 key-int-max=30 \
+  ! rtph265pay config-interval=-1 mtu=1400 \
+  ! udpsink host=127.0.0.1 port=5600 sync=false
+```
+On the ground machine:
+```
+./build/fpv ground --seed 0123456789abcdef --channels 149,153,157,161,165 --slot-ms 20 \
+                   --udp-out 127.0.0.1:5600 -v &
+gst-launch-1.0 udpsrc port=5600 \
+  caps="application/x-rtp,media=video,clock-rate=90000,encoding-name=H265" \
+  ! rtpjitterbuffer latency=50 ! rtph265depay ! avdec_h265 ! videoconvert \
+  ! autovideosink sync=false
+```
+For H.264 instead, use `x264enc tune=zerolatency speed-preset=ultrafast bitrate=4000 key-int-max=30 ! rtph264pay config-interval=-1 mtu=1400` on the air side, and `encoding-name=H264 ... ! rtph264depay ! avdec_h264` on the ground side.
+`x265enc` comes from gst-plugins-bad and `x264enc` from gst-plugins-ugly; `avdec_*` comes from gst-libav. Keep `mtu` at 1400 so each RTP packet fits in one frame (fpv drops payloads over 3800 bytes).
+
 ## Limits
 - There is no FEC and no encryption. Each lost frame is one lost RTP packet. Put wfb-ng's FEC, or your own, in front of `fpv air` if you need it.
 - The seed hides the hop order, but the marker frames are not authenticated. devourer's `hopset/` code (the adaptive mode in the demos) adds authenticated control and dropping bad channels.
