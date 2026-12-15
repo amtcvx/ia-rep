@@ -1,5 +1,8 @@
 sudo apt-get install socat
 
+sudo socat -u udp-listen:4243 "/dev/ttyS4",raw,echo=0,b115200
+2026/12/15 15:31:45 socat[2095] E xioopen_ipdgram_listen(): unknown address family 0
+
 radxa (192.168.3.2)
 sudo socat -u udp-listen:4243 "/dev/ttyS4",raw,echo=0,b115200
 sudo socat -u "/dev/ttyS4",raw,echo=0,b115200 udp-sendto:192.168.3.1:4242
