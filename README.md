@@ -10,6 +10,7 @@
 |---|---|
 | `src/fpv.cpp` | the program (`fpv air` / `fpv ground`) |
 | `src/fpv_ssh.cpp` | fpv + a two-way IP link over the radio, for ssh to the drone |
+| `src/fpv_ssh_multi.cpp` | fpv_ssh for 1 ground host with 2 adapters and 2 drones |
 | `devourer/` | OpenIPC devourer (git submodule, libdevourer) |
 | `config/udev/` | udev rule for the adapters (no sudo) |
 | `config/modprobe/` | kernel-driver blacklist |
@@ -141,6 +142,32 @@ sudo ./build/fpv_ssh ground --seed 0123456789abcdef -v        # fpv0 = 10.5.0.1
 ssh radxa@10.5.0.2
 ```
 Options on top of fpv's: `--tun NAME` (default `fpv0`, `off` = video only), `--tun-addr CIDR` (default air `10.5.0.2/24`, ground `10.5.0.1/24`), `--tun-mtu N` (default 1400). `--rate` and `--guard-us` apply to both sides. With `-v`, each side also prints `ip up/down` packet counters. Use `fpv_ssh` on **both** sides (it does not interoperate with plain `fpv` for the IP part).
+
+## Two drones, one ground with two adapters (`fpv_ssh_multi`)
+`fpv_ssh_multi` runs two independent `fpv_ssh` links. The ground host has two adapters, one per drone, and runs both links in one process. Each drone has one adapter. The links use disjoint hopsets (one UNII band each) and their own MAC addresses, so they never share a channel.
+
+| link | drone | ground TUN | drone TUN | hopset (default) | video on ground |
+|---|---|---|---|---|---|
+| 0 | `air --link 0` | `fpv0` 10.5.0.1 | 10.5.0.2 | 36,40,44,48 | udp 5600 |
+| 1 | `air --link 1` | `fpv1` 10.5.1.1 | 10.5.1.2 | 149,153,157,161 | udp 5601 |
+
+```sh
+# drone 0
+sudo ./build/fpv_ssh_multi air --link 0 --seed 0123456789abcdef -v
+# drone 1
+sudo ./build/fpv_ssh_multi air --link 1 --seed 0123456789abcdef -v
+# ground (both adapters plugged in)
+sudo ./build/fpv_ssh_multi ground --seed 0123456789abcdef -v
+
+ssh radxa@10.5.0.2     # drone 0
+ssh radxa@10.5.1.2     # drone 1
+```
+
+Video players on the ground: the camera pipeline above with `port=5600` for drone 0 and `port=5601` for drone 1. Each drone's camera still sends to its local `udp 5600`.
+
+The ground picks the first two known adapters in bus/port order (it prints what it found). To pin them, use `lsusb -t` and pass `--usb0 BUS:PORT --usb1 BUS:PORT` (e.g. `--usb0 1:1 --usb1 1:2`). Other ground options: `--channels0/--channels1 LIST` (must match each drone's `--channels`), `--udp-out H:P` (link k goes to P+k), `--tun BASE` (default `fpv`, giving `fpv0`/`fpv1`), `--tun-addr0/--tun-addr1`. `--trace runN` on the ground writes `runN_ground0.csv` and `runN_ground1.csv`.
+
+Keep the two ground adapters a few tens of cm apart (USB extension cables): one adapter's uplink burst can desense the other's receiver even channels apart. Not yet tested on hardware.
 
 ## Trace for analysis (`--trace`)
 Add `--trace FILE.csv` on either side to get one CSV row per slot, then analyse with `tools/trace_analyze.py traces/runN` (one run in detail) or `tools/trace_analyze.py traces/run*_air.csv` (one line per run):
