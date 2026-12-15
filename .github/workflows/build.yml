@@ -25,4 +25,6 @@ jobs:
           ./build/fpv_ssh ground --help
           ./build/fpv_ssh_multi air --help
           ./build/fpv_ssh_multi ground --help
+          ./build/fpv_ssh_telem air --help
+          ./build/fpv_ssh_telem ground --help
           python3 tools/trace_analyze.py traces/run9

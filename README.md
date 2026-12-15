@@ -10,6 +10,7 @@
 |---|---|
 | `src/fpv.cpp` | the program (`fpv air` / `fpv ground`) |
 | `src/fpv_ssh.cpp` | fpv + a two-way IP link over the radio, for ssh to the drone |
+| `src/fpv_ssh_telem.cpp` | fpv_ssh + two-way telemetry: air serial port <-> ground UDP |
 | `src/fpv_ssh_multi.cpp` | fpv_ssh for 1 ground host with 2 adapters and 2 drones |
 | `devourer/` | OpenIPC devourer (git submodule, libdevourer) |
 | `config/udev/` | udev rule for the adapters (no sudo) |
@@ -142,6 +143,25 @@ sudo ./build/fpv_ssh ground --seed 0123456789abcdef -v        # fpv0 = 10.5.0.1
 ssh radxa@10.5.0.2
 ```
 Options on top of fpv's: `--tun NAME` (default `fpv0`, `off` = video only), `--tun-addr CIDR` (default air `10.5.0.2/24`, ground `10.5.0.1/24`), `--tun-mtu N` (default 1400). `--rate` and `--guard-us` apply to both sides. With `-v`, each side also prints `ip up/down` packet counters. Use `fpv_ssh` on **both** sides (it does not interoperate with plain `fpv` for the IP part).
+
+## Telemetry over the link (`fpv_ssh_telem`)
+`fpv_ssh_telem` is `fpv_ssh` plus a two-way telemetry link (e.g. MAVLink to a flight controller). On the air side it reads and writes a serial port. On the ground it sends downlink telemetry to UDP 4242 and takes uplink telemetry from UDP 4243.
+
+```
+drone  /dev/ttyS4 115200  <==radio==>  ground  udp 127.0.0.1:4242 (down)
+                                               udp :4243         (up)
+```
+
+```sh
+# air (drone)
+sudo ./build/fpv_ssh_telem air    --seed 0123456789abcdef -v
+# ground
+sudo ./build/fpv_ssh_telem ground --seed 0123456789abcdef -v
+```
+
+Air options: `--serial DEV` (default `/dev/ttyS4`, `off` = none), `--baud N` (default 115200, raw 8N1, no flow control). Ground options: `--telem-out H:P` (default `127.0.0.1:4242`), `--telem-in PORT` (default 4243, `0` = off). With MAVLink, point the GCS to listen on UDP 4242 and send to the ground's port 4243 (for example, in QGroundControl a UDP link on port 4242 with target host `127.0.0.1:4243`).
+
+Serial bytes are batched (255 B or 10 ms) and sent ahead of IP and video. Each UDP datagram to 4243 goes up as one frame, ahead of ssh traffic. Nothing is retransmitted. Use `fpv_ssh_telem` on both sides. Not yet tested on hardware.
 
 ## Two drones, one ground with two adapters (`fpv_ssh_multi`)
 `fpv_ssh_multi` runs two independent `fpv_ssh` links. The ground host has two adapters, one per drone, and runs both links in one process. Each drone has one adapter. The links use disjoint hopsets (one UNII band each) and their own MAC addresses, so they never share a channel.
