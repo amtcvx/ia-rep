@@ -1,12 +1,23 @@
 sudo apt-get install socat
 
-sudo socat -u udp-listen:4243 "/dev/ttyS4",raw,echo=0,b115200
-2026/12/15 15:31:45 socat[2095] E xioopen_ipdgram_listen(): unknown address family 0
-
 radxa (192.168.3.2)
-sudo socat -u udp-listen:4243 "/dev/ttyS4",raw,echo=0,b115200
+sudo socat -u udp4-listen:4243 "/dev/ttyS4",raw,echo=0,b115200
 sudo socat -u "/dev/ttyS4",raw,echo=0,b115200 udp-sendto:192.168.3.1:4242
 
 gcs (192.168.3.2) 
 /home/pprz/Projects/paparazzi/sw/ground_segment/tmtc/
 link_py.py -ac 101:192.168.3.2:4242:4243 -d /dev/ttyUSB0 -s 57600 -t xbee 
+
+/usr/bin/ivyprobe "(.*)"
+/home/pprz/Projects/paparazzi/sw/ground_segment/tmtc/server 
+
+./link_py.py -ac 109:192.168.3.2:4242:4243
+
+    <module name="telemetry" type="transparent">
+      <configure name="MODEM_PORT" value="UART3"/>
+      <configure name="MODEM_BAUD" value="B115200"/>
+    </module>
+
+ls -la /dev/ttyS4 
+crw-rw---- 1 root dialout 4, 68 Dec 15 15:56 /dev/ttyS4
+
