@@ -1,41 +1,9 @@
-# air host
-cd ~/tmp/ia-rep && mkdir -p traces
-cp air.csv traces/run1_air.csv
-git add traces && git commit -m "trace run1 air" && git pull --rebase && git push
+sudo apt-get install socat
 
-# ground host
-cd ~/tmp/ia-rep && mkdir -p traces
-cp ground.csv traces/run1_ground.csv
-git add traces && git commit -m "trace run1 ground" && git pull --rebase && git push
+radxa (192.168.3.2)
+sudo socat -u udp-listen:4243 "/dev/ttyS4",raw,echo=0,b115200
+sudo socat -u "/dev/ttyS4",raw,echo=0,b115200 udp-sendto:192.168.3.1:4242
 
-DEVOURER_RX_KEEP_CORRUPTED=1 ./build/fpv ground --seed 0123456789abcdef --channels 36,40,44,149 --slot-ms 20 --udp-out 127.0.0.1:5600 --lead-us 1500 --trace ground.csv
-DEVOURER_RX_KEEP_CORRUPTED=1 ./build/fpv ground --seed 0123456789abcdef --channels 36,40,44,149 --trace ground.csv
-
-./build/fpv air --seed 0123456789abcdef --channels 36,40,44,149 --slot-ms 20 --rate MCS3 --guard-us 2500 --trace air.csv
-./build/fpv air --seed 0123456789abcdef --channels 36,40,44,149 --trace air.csv
-
-gst-launch-1.0 videotestsrc is-live=true pattern=smpte ! video/x-raw,width=1280,height=720,framerate=30/1 \
-  ! x265enc tune=zerolatency speed-preset=ultrafast bitrate=4000 key-int-max=30 \
-  ! rtph265pay config-interval=1 mtu=1400 ! udpsink host=127.0.0.1 port=5600 sync=false
-
-gst-launch-1.0 udpsrc port=5600   caps="application/x-rtp,media=video,clock-rate=90000,encoding-name=H265" \
-  ! rtpjitterbuffer latency=50 ! rtph265depay ! avdec_h265 ! videoconvert   ! autovideosink sync=false
-
-gst-launch-1.0 videotestsrc is-live=true pattern=smpte ! video/x-raw,width=1280,height=720,framerate=30/1 \
-  ! x265enc tune=zerolatency speed-preset=ultrafast bitrate=4000 key-int-max=30 \
-      option-string="repeat-headers=1:intra-refresh=1" \
-  ! rtph265pay config-interval=1 mtu=1400 \
-  ! udpsink host=127.0.0.1 port=5600 sync=false
-
-sudo apt install v4l-utils
-v4l2-ctl -d /dev/video0 --list-formats-ext
-        [0]: 'YUYV' (YUYV 4:2:2)
-                Size: Discrete 640x480
-                        Interval: Discrete 0.033s (30.000 fps)
-
-
-gst-launch-1.0 v4l2src device=/dev/video0 \
-  ! video/x-raw,format=YUY2,width=640,height=480,framerate=30/1 \
-  ! videoconvert ! x265enc tune=zerolatency speed-preset=ultrafast bitrate=1000 key-int-max=1  \
-  ! rtph265pay mtu=1400 ! udpsink host=127.0.0.1 port=5600 sync=false
-
+gcs (192.168.3.2) 
+/home/pprz/Projects/paparazzi/sw/ground_segment/tmtc/
+link_py.py -ac 101:192.168.3.2:4242:4243 -d /dev/ttyUSB0 -s 57600 -t xbee 
