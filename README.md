@@ -159,7 +159,24 @@ sudo ./build/fpv_ssh_telem air    --seed 0123456789abcdef -v
 sudo ./build/fpv_ssh_telem ground --seed 0123456789abcdef -v
 ```
 
-Air options: `--serial DEV` (default `/dev/ttyS4`, `off` = none), `--baud N` (default 115200, raw 8N1, no flow control). Ground options: `--telem-out H:P` (default `127.0.0.1:4242`), `--telem-in PORT` (default 4243, `0` = off). With MAVLink, point the GCS to listen on UDP 4242 and send to the ground's port 4243 (for example, in QGroundControl a UDP link on port 4242 with target host `127.0.0.1:4243`).
+Ports and devices, all optional:
+
+| side | option | default | what |
+|---|---|---|---|
+| air | `--udp-port N` | `5600` | video in (from the camera pipeline) |
+| air | `--serial DEV` | `/dev/ttyS4` | telemetry serial port (`off` = none) |
+| air | `--baud N` | `115200` | serial speed (raw 8N1, no flow control) |
+| ground | `--udp-out H:P` | `127.0.0.1:5600` | video out (to the player) |
+| ground | `--telem-out H:P` | `127.0.0.1:4242` | telemetry down (to the GCS) |
+| ground | `--telem-in PORT` | `4243` | telemetry up (from the GCS; `0` = off) |
+| both | `--tun NAME` / `--tun-addr CIDR` | `fpv0`, air `10.5.0.2/24`, ground `10.5.0.1/24` | IP link for ssh (`off` = none) |
+
+Example, video to port 5700 on the ground:
+
+```sh
+sudo ./build/fpv_ssh_telem ground --seed 0123456789abcdef --udp-out 127.0.0.1:5700 -v
+gst-launch-1.0 udpsrc port=5700 ! ...   # player listens on the same port
+``` With MAVLink, point the GCS to listen on UDP 4242 and send to the ground's port 4243 (for example, in QGroundControl a UDP link on port 4242 with target host `127.0.0.1:4243`).
 
 Serial bytes are batched (255 B or 10 ms) and sent ahead of IP and video. Each UDP datagram to 4243 goes up as one frame, ahead of ssh traffic. Nothing is retransmitted. Use `fpv_ssh_telem` on both sides. Not yet tested on hardware.
 
