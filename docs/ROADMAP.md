@@ -14,7 +14,7 @@ Ideas for the next steps, roughly in order of value. Tracked as GitHub issues.
    devourer's `hopset/` code (authenticated commits from the air, proposals from the ground).
 5. **Uplink.** First step done: `fpv_ssh` (TUN, IP both ways, for ssh). Next: MAVLink / RC /
    hopset feedback over it, and a reserved uplink window per slot if contention shows in traces.
-6. **Run as a service.** `config/systemd/fpv-air.service` + `fpv-camera.service` for boot-time
-   start on the Radxa ZERO 3W; a matching ground unit with the player.
+6. **Run as a service.** Done: `config/systemd/fpv@.service` (`fpv@air` / `fpv@ground`, options in
+   `/etc/fpv/<side>.conf`) + `fpv-camera.service`. Left: a ground player unit.
 7. **Rate / power tuning.** Sweep `--rate` (MCS1..MCS4) and TX power against delivery with the
    trace tool.

@@ -15,7 +15,8 @@
 | `devourer/` | OpenIPC devourer (git submodule, libdevourer) |
 | `config/udev/` | udev rule for the adapters (no sudo) |
 | `config/modprobe/` | kernel-driver blacklist |
-| `config/systemd/` | boot services: `fpv-air`, `fpv-camera` (Radxa), `rkaiq_3A` (Radxa MIPI camera) |
+| `config/systemd/` | boot services: `fpv@air` / `fpv@ground` (template), `fpv-camera` (Radxa), `rkaiq_3A` (Radxa MIPI camera) |
+| `config/fpv/` | `air.conf`, `ground.conf`: program and options for the `fpv@` service |
 | `tools/trace_analyze.py` | analyse `--trace` runs |
 | `traces/` | bench traces (`runN_air.csv`, `runN_ground.csv`) |
 | `docs/BENCH.md` | results of every run and what we learned |
@@ -126,7 +127,7 @@ gst-launch-1.0 v4l2src device=/dev/video0 io-mode=dmabuf \
   ! video/x-raw,format=I420,width=640,height=480,framerate=30/1 \
   ! mpph265enc ! rtph265pay name=pay0 pt=96 config-interval=-1 mtu=1400 ! udpsink port=5600 host=127.0.0.1
 ```
-The ground side uses the same player as above. To start everything at boot on the Radxa, see `config/systemd/` (`fpv-air.service`, `fpv-camera.service`, and `rkaiq_3A.service` for a MIPI camera): copy to `/etc/systemd/system/`, edit paths and seed, `sudo systemctl daemon-reload && sudo systemctl enable --now fpv-air fpv-camera`.
+The ground side uses the same player as above. To start everything at boot on the Radxa, install `fpv@air` as in [Run as a service](#run-as-a-service), then copy `config/systemd/fpv-camera.service` (and `rkaiq_3A.service` for a MIPI camera) to `/etc/systemd/system/` and `sudo systemctl daemon-reload && sudo systemctl enable --now fpv-camera`.
 
 ## SSH to the drone over the link (`fpv_ssh`)
 `fpv_ssh` is `fpv` plus a bi-directional IP link: both sides create a TUN interface and carry its packets over the hopping radio, so ordinary `ssh` (and anything else over IP) works between them. Video is unchanged.
@@ -205,6 +206,53 @@ Video players on the ground: the camera pipeline above with `port=5600` for dron
 The ground picks the first two known adapters in bus/port order (it prints what it found). To pin them, use `lsusb -t` and pass `--usb0 BUS:PORT --usb1 BUS:PORT` (e.g. `--usb0 1:1 --usb1 1:2`). Other ground options: `--channels0/--channels1 LIST` (must match each drone's `--channels`), `--udp-out H:P` (link k goes to P+k), `--tun BASE` (default `fpv`, giving `fpv0`/`fpv1`), `--tun-addr0/--tun-addr1`. `--trace runN` on the ground writes `runN_ground0.csv` and `runN_ground1.csv`.
 
 Keep the two ground adapters a few tens of cm apart (USB extension cables): one adapter's uplink burst can desense the other's receiver even channels apart. Not yet tested on hardware.
+
+## Run as a service
+One systemd template, `config/systemd/fpv@.service`, runs either side at boot: `fpv@air` on the drone, `fpv@ground` on the ground. The program and its options come from `/etc/fpv/air.conf` or `/etc/fpv/ground.conf`, so the same unit runs `fpv`, `fpv_ssh`, `fpv_ssh_telem` (the default) or `fpv_ssh_multi`. It runs as root (USB, TUN, serial port) and restarts on failure.
+
+```sh
+cd ia-rep
+sudo install -m 755 build/fpv build/fpv_ssh build/fpv_ssh_telem build/fpv_ssh_multi /usr/local/bin/
+sudo install -d /etc/fpv
+sudo install -m 644 config/systemd/fpv@.service /etc/systemd/system/
+
+# drone
+sudo install -m 644 config/fpv/air.conf /etc/fpv/
+sudo nano /etc/fpv/air.conf               # seed, ports, serial
+sudo systemctl daemon-reload
+sudo systemctl enable --now fpv@air
+
+# ground
+sudo install -m 644 config/fpv/ground.conf /etc/fpv/
+sudo nano /etc/fpv/ground.conf            # seed, --udp-out, telemetry ports
+sudo systemctl daemon-reload
+sudo systemctl enable --now fpv@ground
+```
+
+`/etc/fpv/air.conf`:
+
+```sh
+FPV_BIN=/usr/local/bin/fpv_ssh_telem
+FPV_ARGS="--seed 0123456789abcdef --udp-port 5600 --serial /dev/ttyS4 --baud 115200"
+```
+
+`/etc/fpv/ground.conf`:
+
+```sh
+FPV_BIN=/usr/local/bin/fpv_ssh_telem
+FPV_ARGS="--seed 0123456789abcdef --udp-out 127.0.0.1:5600 --telem-out 127.0.0.1:4242 --telem-in 4243"
+```
+
+Day to day:
+
+```sh
+sudo systemctl restart fpv@air          # after editing the .conf or rebuilding
+systemctl status fpv@air
+journalctl -u fpv@air -f                # logs (add -v to FPV_ARGS for per-second stats)
+sudo systemctl disable --now fpv@air    # stop running at boot
+```
+
+After `git pull` and a rebuild, run the `install -m 755 build/...` line again, then restart the service. Stop the service before running `fpv` by hand: only one program can hold the adapter.
 
 ## Trace for analysis (`--trace`)
 Add `--trace FILE.csv` on either side to get one CSV row per slot, then analyse with `tools/trace_analyze.py traces/runN` (one run in detail) or `tools/trace_analyze.py traces/run*_air.csv` (one line per run):
