@@ -121,6 +121,7 @@ struct Options {
   std::string vid;            /* empty = auto-detect a known adapter */
   std::string pid;
   bool verbose = false;
+  bool stbc = true;           /* STBC on 1-stream HT/VHT rates (--no-stbc) */
   std::string trace;          /* per-slot CSV trace file, empty = off */
   long lead_us = 1000;         /* ground: retune this early vs the fitted slot edge */
   std::string tun;            /* TUN name ("off" = none); air fpv0, ground fpv -> fpv0/fpv1 */
@@ -163,6 +164,7 @@ inline void usage(const char *argv0, bool air) {
           "  --vid 0xNNNN      USB vendor id  (default: auto, 0b05:17d2 ASUS USB-AC56\n"
           "  --pid 0xNNNN      USB product id  or 0bda:8812 RTL8812AU)\n"
           "  -v                per-second stats on stderr\n"
+          "  --no-stbc         send without STBC (default: STBC on MCS0-7)\n"
           "  --trace FILE      per-slot CSV trace (ground: FILE_ground0.csv, _ground1.csv)\n"
           "  --tun-mtu N       TUN MTU (default 1400)\n"
           "  --rate SPEC       on-air rate (default MCS3; e.g. MCS1, 6M, MCS2/40/SGI)\n"
@@ -221,6 +223,8 @@ inline Options parse_args(int argc, char **argv, bool air) {
       o.vid = next();
     } else if (a == "--pid") {
       o.pid = next();
+    } else if (a == "--no-stbc") {
+      o.stbc = false;
     } else if (a == "-v") {
       o.verbose = true;
     } else if (a == "--trace") {
@@ -329,6 +333,21 @@ inline char parse_frame(const Packet &pkt, const uint8_t sa[6],
     return 0;
   p = lh + kLinkHdr;
   return static_cast<char>(lh[1]);
+}
+
+/* --rate plus STBC. STBC is on by default: with a 2T2R adapter (RTL8812AU)
+ * both chains send the one stream (Alamouti), which gives transmit diversity
+ * against fades. It only exists for one spatial stream on HT/VHT rates
+ * (MCS0-7, VHT NSS 1); legacy rates are sent as is. A 1T1R adapter drops the
+ * flag itself (devourer warns). --no-stbc turns it off; --rate .../STBC
+ * still forces it. */
+inline devourer::TxMode tx_mode(const Options &o) {
+  devourer::TxMode m = devourer::parse_tx_mode_str(o.rate);
+  const bool one_ss = (m.mode == devourer::TxMode::Mode::HT && m.ht_mcs < 8) ||
+                      (m.mode == devourer::TxMode::Mode::VHT && m.vht_nss == 1);
+  if (o.stbc && one_ss)
+    m.stbc = true;
+  return m;
 }
 
 inline devourer::HopSchedule make_schedule(const Options &o) {
@@ -520,7 +539,7 @@ static int run_air(int argc, char **argv) {
 
   devourer::TxMode mode;
   try {
-    mode = devourer::parse_tx_mode_str(opt.rate);
+    mode = fhss::tx_mode(opt);
   } catch (const std::exception &e) {
     logger->error("--rate {}: {}", opt.rate, e.what());
     stop_rx();
@@ -1037,7 +1056,7 @@ void GroundLink::run() {
   devourer::TxMode up_mode;
   try {
     tun_fd_ = fhss::open_tun(opt_);
-    up_mode = devourer::parse_tx_mode_str(opt_.rate);
+    up_mode = fhss::tx_mode(opt_);
   } catch (const std::exception &e) {
     logger_->error("link {}: {}", link_, e.what());
     g_devourer_should_stop = true;

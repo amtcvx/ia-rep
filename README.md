@@ -81,6 +81,8 @@ gst-launch-1.0 udpsrc port=5600 caps="application/x-rtp,media=video,encoding-nam
 ```
 Both sides must use the same `--seed`, `--channels` and `--slot-ms`.
 
+**STBC is on by default** in all programs (`fpv`, `fpv_ssh`, `fpv_ssh_telem`, `fpv_ssh_multi`). With a 2T2R adapter such as the RTL8812AU with two antennas, both TX chains send the single stream (Alamouti STBC), which gives transmit diversity against fades. It applies to one-stream rates only (`MCS0`..`MCS7`, VHT NSS 1); legacy rates such as `6M` are sent without it, and a 1T1R adapter drops the flag by itself. `--no-stbc` turns it off on that side (e.g. to compare in a trace run). The receiver needs no option.
+
 ## Test without a camera (GStreamer test pattern)
 On the air machine, run `fpv air` in one terminal and the test pattern (H.265 RTP) in a second one:
 ```
