@@ -287,7 +287,7 @@ sudo install -m 644 config/fpv/ground-telem-multi.conf /etc/fpv/ground.conf
 sudo systemctl daemon-reload && sudo systemctl enable --now fpv@ground
 ```
 
-They set `FPV_BIN=/usr/local/bin/fpv_ssh_telem_multi` and the two hopsets (`--channels0 1,6,11 --channels1 149,153,157,161`). Add `--usb0 BUS:PORT --usb1 BUS:PORT` to `FPV_ARGS` so the 2.4 GHz link always gets the same adapter across reboots. To switch back to single-adapter `fpv_ssh_telem`, copy `config/fpv/air.conf` / `ground.conf` again and restart.
+They set `FPV_BIN=/usr/local/bin/fpv_ssh_telem_multi` and the two hopsets (`--channels0 1,6,11 --channels1 149,153,157,161`). Without `--usb0/--usb1`, the program sorts the adapters by USB bus then port: the lower one is link 0 (2.4 GHz). That is stable across reboots as long as the adapters stay in the same sockets. To choose explicitly, each config has a commented `FPV_ARGS` line with `--usb0 BUS:PORT --usb1 BUS:PORT` (values from `lsusb -t` or the `found ... bus B port P` log line). To switch back to single-adapter `fpv_ssh_telem`, copy `config/fpv/air.conf` / `ground.conf` again and restart.
 
 Day to day:
 
