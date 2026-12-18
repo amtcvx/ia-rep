@@ -11,6 +11,7 @@
 | `src/fpv.cpp` | the program (`fpv air` / `fpv ground`) |
 | `src/fpv_ssh.cpp` | fpv + a two-way IP link over the radio, for ssh to the drone |
 | `src/fpv_ssh_telem.cpp` | fpv_ssh + two-way telemetry: air serial port <-> ground UDP |
+| `src/fpv_ssh_telem_multi.cpp` | fpv_ssh_telem over 2 adapters per side (2.4 + 5 GHz), every packet duplicated |
 | `src/fpv_ssh_multi.cpp` | fpv_ssh for 1 ground host with 2 adapters and 2 drones |
 | `devourer/` | OpenIPC devourer (git submodule, libdevourer) |
 | `config/udev/` | udev rule for the adapters (no sudo) |
@@ -184,6 +185,34 @@ gst-launch-1.0 udpsrc port=5700 ! ...   # player listens on the same port
 ``` With MAVLink, point the GCS to listen on UDP 4242 and send to the ground's port 4243 (for example, in QGroundControl a UDP link on port 4242 with target host `127.0.0.1:4243`).
 
 Serial bytes are batched (255 B or 10 ms) and sent ahead of IP and video. Each UDP datagram to 4243 goes up as one frame, ahead of ssh traffic. Nothing is retransmitted. Use `fpv_ssh_telem` on both sides. Not yet tested on hardware.
+
+## Two bands at once (`fpv_ssh_telem_multi`)
+`fpv_ssh_telem_multi` does everything `fpv_ssh_telem` does (video, ssh, telemetry), but with **two adapters on each side**: one hops on 2.4 GHz, the other on 5 GHz. Every packet, in both directions, gets a sequence number and goes out on both bands. The receiver keeps the first copy that arrives and drops the second. There is no FEC: the second band is the redundancy.
+
+| link | adapter | hopset (default) | seed |
+|---|---|---|---|
+| 0 | `--usb0` (default: first adapter found) | `--channels0 1,6,11` (2.4 GHz) | `--seed0` (or `--seed`) |
+| 1 | `--usb1` (default: second adapter found) | `--channels1 149,153,157,161` (5 GHz) | `--seed1` (or `--seed`) |
+
+Each link is its own hopping radio with its own sync markers; each ground adapter follows its own air adapter. On the drone, both adapters run from one clock and **go quiet together** at the end of every slot (`--quiet-us`, default 3000). The ground sends its uplink (ssh, telemetry) only in that window, so the drone's receivers are never deafened by its own transmitter on the other band:
+
+```
+| guard 2.5 ms | air: telemetry, IP, video (both bands) | quiet 3 ms: ground uplink | guard 2.5 ms |
+```
+
+```sh
+# drone (2 adapters)
+sudo ./build/fpv_ssh_telem_multi air    --seed 0123456789abcdef -v
+# ground (2 adapters)
+sudo ./build/fpv_ssh_telem_multi ground --seed 0123456789abcdef -v
+ssh radxa@10.5.0.2
+```
+
+Ports and addresses are the same as `fpv_ssh_telem`: video `--udp-port 5600` on the air, `--udp-out 127.0.0.1:5600` on the ground; telemetry `--serial /dev/ttyS4 --baud 115200` on the air, `--telem-out 127.0.0.1:4242` / `--telem-in 4243` on the ground; TUN `fpv0` 10.5.0.2 (air) / 10.5.0.1 (ground). Both sides print which adapters they found; pin them with `--usb0 BUS:PORT --usb1 BUS:PORT` (from `lsusb -t`) so the 2.4 GHz link always uses the same adapter. `--channels0/1`, `--seed0/1`, `--slot-ms`, `--guard-us` and `--quiet-us` must match on both sides.
+
+With `-v`, the `dedup` lines show, per stream (`H` video, `T` IP, `M` telemetry), how many packets each link delivered first, and how many arrived on link 0 only, link 1 only or both. `--trace runN` writes `runN_link0.csv` and `runN_link1.csv` (one row per slot, as for `fpv`) and `runN_pkts.csv` (one row per received packet: `t_us,stream,seq,mask`, where mask 1 = 2.4 GHz only, 2 = 5 GHz only, 3 = both).
+
+Not compatible on air with the other programs (different frame header). Put the two adapters on each side a few tens of cm apart. Not yet tested on hardware.
 
 ## Two drones, one ground with two adapters (`fpv_ssh_multi`)
 `fpv_ssh_multi` runs two independent `fpv_ssh` links. The ground host has two adapters, one per drone, and runs both links in one process. Each drone has one adapter. The links use disjoint hopsets (one UNII band each) and their own MAC addresses, so they never share a channel.
