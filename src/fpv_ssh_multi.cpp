@@ -122,6 +122,7 @@ struct Options {
   std::string pid;
   bool verbose = false;
   bool stbc = true;           /* STBC on 1-stream HT/VHT rates (--no-stbc) */
+  bool sgi = true;            /* short guard interval on HT/VHT rates (--no-sgi) */
   std::string trace;          /* per-slot CSV trace file, empty = off */
   long lead_us = 1000;         /* ground: retune this early vs the fitted slot edge */
   std::string tun;            /* TUN name ("off" = none); air fpv0, ground fpv -> fpv0/fpv1 */
@@ -165,6 +166,7 @@ inline void usage(const char *argv0, bool air) {
           "  --pid 0xNNNN      USB product id  or 0bda:8812 RTL8812AU)\n"
           "  -v                per-second stats on stderr\n"
           "  --no-stbc         send without STBC (default: STBC on MCS0-7)\n"
+          "  --no-sgi          send with the long guard interval (default: short GI)\n"
           "  --trace FILE      per-slot CSV trace (ground: FILE_ground0.csv, _ground1.csv)\n"
           "  --tun-mtu N       TUN MTU (default 1400)\n"
           "  --rate SPEC       on-air rate (default MCS3; e.g. MCS1, 6M, MCS2/40/SGI)\n"
@@ -225,6 +227,8 @@ inline Options parse_args(int argc, char **argv, bool air) {
       o.pid = next();
     } else if (a == "--no-stbc") {
       o.stbc = false;
+    } else if (a == "--no-sgi") {
+      o.sgi = false;
     } else if (a == "-v") {
       o.verbose = true;
     } else if (a == "--trace") {
@@ -340,13 +344,19 @@ inline char parse_frame(const Packet &pkt, const uint8_t sa[6],
  * against fades. It only exists for one spatial stream on HT/VHT rates
  * (MCS0-7, VHT NSS 1); legacy rates are sent as is. A 1T1R adapter drops the
  * flag itself (devourer warns). --no-stbc turns it off; --rate .../STBC
- * still forces it. */
+ * still forces it.
+ * Short GI (400 ns instead of 800 ns) is on by default too: ~11% more
+ * airtime per frame, fine on short outdoor FPV paths. HT/VHT only.
+ * --no-sgi turns it off; --rate .../SGI still forces it. */
 inline devourer::TxMode tx_mode(const Options &o) {
   devourer::TxMode m = devourer::parse_tx_mode_str(o.rate);
   const bool one_ss = (m.mode == devourer::TxMode::Mode::HT && m.ht_mcs < 8) ||
                       (m.mode == devourer::TxMode::Mode::VHT && m.vht_nss == 1);
   if (o.stbc && one_ss)
     m.stbc = true;
+  if (o.sgi && (m.mode == devourer::TxMode::Mode::HT ||
+                m.mode == devourer::TxMode::Mode::VHT))
+    m.sgi = true;
   return m;
 }
 
