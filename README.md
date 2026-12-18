@@ -17,7 +17,7 @@
 | `config/udev/` | udev rule for the adapters (no sudo) |
 | `config/modprobe/` | kernel-driver blacklist |
 | `config/systemd/` | boot services: `fpv@air` / `fpv@ground` (template), `fpv-camera` (Radxa), `rkaiq_3A` (Radxa MIPI camera) |
-| `config/fpv/` | `air.conf`, `ground.conf`: program and options for the `fpv@` service |
+| `config/fpv/` | `air.conf`, `ground.conf` (fpv_ssh_telem), `air-telem-multi.conf`, `ground-telem-multi.conf` (fpv_ssh_telem_multi): program and options for the `fpv@` service |
 | `tools/trace_analyze.py` | analyse `--trace` runs |
 | `traces/` | bench traces (`runN_air.csv`, `runN_ground.csv`) |
 | `docs/BENCH.md` | results of every run and what we learned |
@@ -212,7 +212,7 @@ Ports and addresses are the same as `fpv_ssh_telem`: video `--udp-port 5600` on 
 
 With `-v`, the `dedup` lines show, per stream (`H` video, `T` IP, `M` telemetry), how many packets each link delivered first, and how many arrived on link 0 only, link 1 only or both. `--trace runN` writes `runN_link0.csv` and `runN_link1.csv` (one row per slot, as for `fpv`) and `runN_pkts.csv` (one row per received packet: `t_us,stream,seq,mask`, where mask 1 = 2.4 GHz only, 2 = 5 GHz only, 3 = both).
 
-Not compatible on air with the other programs (different frame header). Put the two adapters on each side a few tens of cm apart. Not yet tested on hardware.
+Not compatible on air with the other programs (different frame header). Put the two adapters on each side a few tens of cm apart. To start it at boot, see [Run as a service](#run-as-a-service) (`config/fpv/*-telem-multi.conf`). Not yet tested on hardware.
 
 ## Two drones, one ground with two adapters (`fpv_ssh_multi`)
 `fpv_ssh_multi` runs two independent `fpv_ssh` links. The ground host has two adapters, one per drone, and runs both links in one process. Each drone has one adapter. The links use disjoint hopsets (one UNII band each) and their own MAC addresses, so they never share a channel.
@@ -241,11 +241,11 @@ The ground picks the first two known adapters in bus/port order (it prints what 
 Keep the two ground adapters a few tens of cm apart (USB extension cables): one adapter's uplink burst can desense the other's receiver even channels apart. Not yet tested on hardware.
 
 ## Run as a service
-One systemd template, `config/systemd/fpv@.service`, runs either side at boot: `fpv@air` on the drone, `fpv@ground` on the ground. The program and its options come from `/etc/fpv/air.conf` or `/etc/fpv/ground.conf`, so the same unit runs `fpv`, `fpv_ssh`, `fpv_ssh_telem` (the default) or `fpv_ssh_multi`. It runs as root (USB, TUN, serial port) and restarts on failure.
+One systemd template, `config/systemd/fpv@.service`, runs either side at boot: `fpv@air` on the drone, `fpv@ground` on the ground. The program and its options come from `/etc/fpv/air.conf` or `/etc/fpv/ground.conf`, so the same unit runs `fpv`, `fpv_ssh`, `fpv_ssh_telem` (the default), `fpv_ssh_multi` or `fpv_ssh_telem_multi`. It runs as root (USB, TUN, serial port) and restarts on failure.
 
 ```sh
 cd ia-rep
-sudo install -m 755 build/fpv build/fpv_ssh build/fpv_ssh_telem build/fpv_ssh_multi /usr/local/bin/
+sudo install -m 755 build/fpv build/fpv_ssh build/fpv_ssh_telem build/fpv_ssh_multi build/fpv_ssh_telem_multi /usr/local/bin/
 sudo install -d /etc/fpv
 sudo install -m 644 config/systemd/fpv@.service /etc/systemd/system/
 
@@ -275,6 +275,19 @@ FPV_ARGS="--seed 0123456789abcdef --udp-port 5600 --serial /dev/ttyS4 --baud 115
 FPV_BIN=/usr/local/bin/fpv_ssh_telem
 FPV_ARGS="--seed 0123456789abcdef --udp-out 127.0.0.1:5600 --telem-out 127.0.0.1:4242 --telem-in 4243"
 ```
+
+**`fpv_ssh_telem_multi` as a service** (2 adapters per side): same unit, use the ready-made configs instead:
+
+```sh
+# drone
+sudo install -m 644 config/fpv/air-telem-multi.conf /etc/fpv/air.conf
+sudo systemctl daemon-reload && sudo systemctl enable --now fpv@air
+# ground
+sudo install -m 644 config/fpv/ground-telem-multi.conf /etc/fpv/ground.conf
+sudo systemctl daemon-reload && sudo systemctl enable --now fpv@ground
+```
+
+They set `FPV_BIN=/usr/local/bin/fpv_ssh_telem_multi` and the two hopsets (`--channels0 1,6,11 --channels1 149,153,157,161`). Add `--usb0 BUS:PORT --usb1 BUS:PORT` to `FPV_ARGS` so the 2.4 GHz link always gets the same adapter across reboots. To switch back to single-adapter `fpv_ssh_telem`, copy `config/fpv/air.conf` / `ground.conf` again and restart.
 
 Day to day:
 
