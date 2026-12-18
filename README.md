@@ -25,14 +25,23 @@
 | `notes/` | personal command notes |
 
 ## Install
-You need git, cmake, a C++20 compiler, pkg-config and libusb-1.0-dev.
+Same steps on the drone and on the ground (Debian / Ubuntu / Radxa OS).
+
+**0. Packages**
+```
+sudo apt install git cmake g++ pkg-config libusb-1.0-0-dev
+# video tools (camera / player), optional:
+sudo apt install gstreamer1.0-tools gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav
+```
+You need a C++20 compiler (g++ 10 or newer).
 
 **1. Clone with the devourer submodule**
 ```
-git clone --recursive git@github.com:amtcvx/ia-rep.git
+git clone git@github.com:amtcvx/ia-rep.git
 cd ia-rep
+git submodule update --init devourer
 ```
-Over SSH, devourer itself clones fine. devourer's own `reference/` submodules (vendor driver copies, not used by the build) use HTTPS and may fail when port 443 is blocked; that is harmless. To skip them, clone without `--recursive` and run `git submodule update --init devourer`.
+Only the `devourer` submodule is needed. devourer's own `reference/` submodules (vendor driver copies, not used by the build) use HTTPS and fail when port 443 is blocked, so don't clone with `--recursive`. On a host without a GitHub SSH key (e.g. the Radxa), clone over HTTPS and run `git config submodule.devourer.url https://github.com/OpenIPC/devourer.git` before the `submodule update`.
 
 **2. Build libdevourer.a for Jaguar1 (RTL8812AU) only**
 ```
@@ -45,21 +54,55 @@ cmake --build build --target devourer -j
 cd ..
 ```
 
-**3. Build fpv against it**
+**3. Build the fpv programs**
 ```
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DDEVOURER_LIB=$PWD/devourer/build/libdevourer.a
 cmake --build build -j
 ```
-This makes one binary, `build/fpv`. Leaving out `-DDEVOURER_LIB` also works: CMake then builds a Jaguar1-only library from the submodule itself.
+Leaving out `-DDEVOURER_LIB` also works: CMake then builds a Jaguar1-only library from the submodule itself. This makes five binaries in `build/`:
 
-**4. USB access without sudo** (ASUS USB-AC56 and RTL8812AU)
+| binary | adapters per side | what it carries | section |
+|---|---|---|---|
+| `fpv` | 1 | video | [Run](#run) |
+| `fpv_ssh` | 1 | video + IP (ssh) | [fpv_ssh](#ssh-to-the-drone-over-the-link-fpv_ssh) |
+| `fpv_ssh_telem` | 1 | video + IP + telemetry (serial <-> UDP 4242/4243) | [fpv_ssh_telem](#telemetry-over-the-link-fpv_ssh_telem) |
+| `fpv_ssh_telem_multi` | 2 (2.4 + 5 GHz) | same as fpv_ssh_telem, every packet on both bands | [fpv_ssh_telem_multi](#two-bands-at-once-fpv_ssh_telem_multi) |
+| `fpv_ssh_multi` | ground 2, each drone 1 | two drones, video + IP each | [fpv_ssh_multi](#two-drones-one-ground-with-two-adapters-fpv_ssh_multi) |
+
+The same program must run on both sides (`air` on the drone, `ground` on the ground).
+
+**4. USB access** (ASUS USB-AC56 and RTL8812AU)
 ```
 sudo cp config/udev/99-fpv-rtl8812au.rules /etc/udev/rules.d/
 sudo udevadm control --reload-rules && sudo udevadm trigger   # then replug
 ```
-If a kernel driver holds the adapter (`lsusb -t` shows `Driver=...`), blacklist it: `sudo cp config/modprobe/no-8812au.conf /etc/modprobe.d/` and reboot.
+If a kernel driver holds the adapter (`lsusb -t` shows `Driver=...`), blacklist it: `sudo cp config/modprobe/no-8812au.conf /etc/modprobe.d/` and reboot. The udev rule is enough for `fpv`; the `fpv_ssh*` programs create a TUN interface (and open the serial port), so run them with `sudo`.
 
-Update devourer later with `git submodule update --remote devourer`.
+**5. Install the binaries and the service** (optional, to start at boot)
+```
+sudo install -m 755 build/fpv build/fpv_ssh build/fpv_ssh_telem build/fpv_ssh_multi build/fpv_ssh_telem_multi /usr/local/bin/
+sudo install -d /etc/fpv
+sudo install -m 644 config/systemd/fpv@.service /etc/systemd/system/
+# pick ONE config per host:
+sudo install -m 644 config/fpv/air.conf /etc/fpv/air.conf                      # drone, fpv_ssh_telem
+sudo install -m 644 config/fpv/air-telem-multi.conf /etc/fpv/air.conf          # drone, fpv_ssh_telem_multi
+sudo install -m 644 config/fpv/ground.conf /etc/fpv/ground.conf                # ground, fpv_ssh_telem
+sudo install -m 644 config/fpv/ground-telem-multi.conf /etc/fpv/ground.conf    # ground, fpv_ssh_telem_multi
+sudo nano /etc/fpv/air.conf          # seed, ports (or /etc/fpv/ground.conf)
+sudo systemctl daemon-reload
+sudo systemctl enable --now fpv@air  # or fpv@ground
+```
+Details in [Run as a service](#run-as-a-service). On the Radxa, also `config/systemd/fpv-camera.service` (and `rkaiq_3A.service` for a MIPI camera).
+
+**6. Update**
+```
+git pull
+git submodule update devourer        # only if the devourer pointer moved
+cmake --build build -j
+sudo install -m 755 build/fpv build/fpv_ssh build/fpv_ssh_telem build/fpv_ssh_multi build/fpv_ssh_telem_multi /usr/local/bin/
+sudo systemctl restart fpv@air       # or fpv@ground, if installed as a service
+```
+Update both sides: the two ends must run the same version. To follow devourer upstream: `git submodule update --remote devourer`, then rebuild from step 2.
 
 ## How the hopping works
 - **Hop order:** this is `devourer::HopSchedule`. With `--seed`, each round is a keyed SipHash permutation of `--channels`. Without a seed, it hops through the channels in order.
