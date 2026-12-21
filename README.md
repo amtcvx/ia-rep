@@ -11,6 +11,7 @@
 | `src/fpv.cpp` | the program (`fpv air` / `fpv ground`) |
 | `src/fpv_ssh.cpp` | fpv + a two-way IP link over the radio, for ssh to the drone |
 | `src/fpv_ssh_telem.cpp` | fpv_ssh + two-way telemetry: air serial port <-> ground UDP |
+| `src/fpv_ssh_telem_swarm.cpp` | several drones (default 3) on one ground with 2 adapters (2.4 + 5 GHz), drones take turns |
 | `src/fpv_ssh_telem_multi.cpp` | fpv_ssh_telem over 2 adapters per side (2.4 + 5 GHz), every packet duplicated |
 | `src/fpv_ssh_multi.cpp` | fpv_ssh for 1 ground host with 2 adapters and 2 drones |
 | `devourer/` | OpenIPC devourer (git submodule, libdevourer) |
@@ -59,7 +60,7 @@ cd ..
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DDEVOURER_LIB=$PWD/devourer/build/libdevourer.a
 cmake --build build -j
 ```
-Leaving out `-DDEVOURER_LIB` also works: CMake then builds a Jaguar1-only library from the submodule itself. This makes five binaries in `build/`:
+Leaving out `-DDEVOURER_LIB` also works: CMake then builds a Jaguar1-only library from the submodule itself. This makes six binaries in `build/`:
 
 | binary | adapters per side | what it carries | section |
 |---|---|---|---|
@@ -67,6 +68,7 @@ Leaving out `-DDEVOURER_LIB` also works: CMake then builds a Jaguar1-only librar
 | `fpv_ssh` | 1 | video + IP (ssh) | [fpv_ssh](#ssh-to-the-drone-over-the-link-fpv_ssh) |
 | `fpv_ssh_telem` | 1 | video + IP + telemetry (serial <-> UDP 4242/4243) | [fpv_ssh_telem](#telemetry-over-the-link-fpv_ssh_telem) |
 | `fpv_ssh_telem_multi` | 2 (2.4 + 5 GHz) | same as fpv_ssh_telem, every packet on both bands | [fpv_ssh_telem_multi](#two-bands-at-once-fpv_ssh_telem_multi) |
+| `fpv_ssh_telem_swarm` | 2 (2.4 + 5 GHz) on the ground and on each drone | several drones (default 3) on one ground, video + IP + telemetry each | [fpv_ssh_telem_swarm](#several-drones-one-ground-fpv_ssh_telem_swarm) |
 | `fpv_ssh_multi` | ground 2, each drone 1 | two drones, video + IP each | [fpv_ssh_multi](#two-drones-one-ground-with-two-adapters-fpv_ssh_multi) |
 
 The same program must run on both sides (`air` on the drone, `ground` on the ground).
@@ -80,7 +82,7 @@ If a kernel driver holds the adapter (`lsusb -t` shows `Driver=...`), blacklist 
 
 **5. Install the binaries and the service** (optional, to start at boot)
 ```
-sudo install -m 755 build/fpv build/fpv_ssh build/fpv_ssh_telem build/fpv_ssh_multi build/fpv_ssh_telem_multi /usr/local/bin/
+sudo install -m 755 build/fpv build/fpv_ssh build/fpv_ssh_telem build/fpv_ssh_multi build/fpv_ssh_telem_multi build/fpv_ssh_telem_swarm /usr/local/bin/
 sudo install -d /etc/fpv
 sudo install -m 644 config/systemd/fpv@.service /etc/systemd/system/
 # pick ONE config per host:
@@ -88,6 +90,8 @@ sudo install -m 644 config/fpv/air.conf /etc/fpv/air.conf                      #
 sudo install -m 644 config/fpv/air-telem-multi.conf /etc/fpv/air.conf          # drone, fpv_ssh_telem_multi
 sudo install -m 644 config/fpv/ground.conf /etc/fpv/ground.conf                # ground, fpv_ssh_telem
 sudo install -m 644 config/fpv/ground-telem-multi.conf /etc/fpv/ground.conf    # ground, fpv_ssh_telem_multi
+sudo install -m 644 config/fpv/air-swarm.conf /etc/fpv/air.conf                # drone, fpv_ssh_telem_swarm (set --drone)
+sudo install -m 644 config/fpv/ground-swarm.conf /etc/fpv/ground.conf          # ground, fpv_ssh_telem_swarm
 sudo nano /etc/fpv/air.conf          # seed, ports (or /etc/fpv/ground.conf)
 sudo systemctl daemon-reload
 sudo systemctl enable --now fpv@air  # or fpv@ground
@@ -99,7 +103,7 @@ Details in [Run as a service](#run-as-a-service). On the Radxa, also `config/sys
 git pull
 git submodule update devourer        # only if the devourer pointer moved
 cmake --build build -j
-sudo install -m 755 build/fpv build/fpv_ssh build/fpv_ssh_telem build/fpv_ssh_multi build/fpv_ssh_telem_multi /usr/local/bin/
+sudo install -m 755 build/fpv build/fpv_ssh build/fpv_ssh_telem build/fpv_ssh_multi build/fpv_ssh_telem_multi build/fpv_ssh_telem_swarm /usr/local/bin/
 sudo systemctl restart fpv@air       # or fpv@ground, if installed as a service
 ```
 Update both sides: the two ends must run the same version. To follow devourer upstream: `git submodule update --remote devourer`, then rebuild from step 2.
@@ -257,6 +261,38 @@ With `-v`, the `dedup` lines show, per stream (`H` video, `T` IP, `M` telemetry)
 
 Not compatible on air with the other programs (different frame header). Put the two adapters on each side a few tens of cm apart. To start it at boot, see [Run as a service](#run-as-a-service) (`config/fpv/*-telem-multi.conf`). Not yet tested on hardware.
 
+## Several drones, one ground (`fpv_ssh_telem_swarm`)
+`fpv_ssh_telem_swarm` flies several drones (default 3, up to 8) from **one ground station with two adapters** (one on 2.4 GHz, one on 5 GHz). Each drone also has two adapters. Every drone gets video, ssh and telemetry, and every packet goes out on both bands (first copy wins, no FEC), as in `fpv_ssh_telem_multi`.
+
+The **ground is the hop master**: its two adapters hop on one clock and send sync beacons at the start of every slot. All drones lock onto those beacons and hop with it, then take turns inside each slot:
+
+```
+| guard 2.5 | ground 2 (beacons, ssh/telemetry up) | 1 | drone 0 3.3 | 1 | drone 1 3.3 | 1 | drone 2 3.3 | guard 2.5 |   (ms, 20 ms slot)
+```
+
+Each drone gets about 3.3 ms of every 20 ms slot on both bands, roughly 4 Mbit/s of MCS3 airtime: keep the video at 1 to 2 Mbit/s.
+
+```sh
+# drone 0, 1, 2 (2 adapters each)
+sudo ./build/fpv_ssh_telem_swarm air --drones 3 --drone 0 --seed 0123456789abcdef -v
+sudo ./build/fpv_ssh_telem_swarm air --drones 3 --drone 1 --seed 0123456789abcdef -v
+sudo ./build/fpv_ssh_telem_swarm air --drones 3 --drone 2 --seed 0123456789abcdef -v
+# ground (2 adapters)
+sudo ./build/fpv_ssh_telem_swarm ground --drones 3 --seed 0123456789abcdef -v
+```
+
+| drone | `--drone` | ssh | video on ground | telemetry down / up on ground |
+|---|---|---|---|---|
+| 0 | `0` | `ssh radxa@10.5.0.2` | udp 5600 | 4242 / 4243 |
+| 1 | `1` | `ssh radxa@10.5.0.3` | udp 5601 | 4252 / 4253 |
+| 2 | `2` | `ssh radxa@10.5.0.4` | udp 5602 | 4262 / 4263 |
+
+On each drone the camera still sends to local udp 5600 and the flight controller is on `/dev/ttyS4` 115200 (`--udp-port`, `--serial`, `--baud`). The ground has one TUN, `fpv0` 10.5.0.1/24, and routes ssh to the right drone by its address. Ground options: `--udp-out H:P` (drone k on P+k), `--telem-out H:P` (P+10k), `--telem-in P` (P+10k). Drone option: `--lead-us`. Every host must agree on `--drones`, `--seed` (or `--seed0/--seed1`), `--channels0/--channels1` (default 1,6,11 and 149,153,157,161), `--slot-ms`, `--guard-us`, `--ground-us` and `--gap-us`. Adapters: without `--usb0/--usb1` the lower bus/port one is link 0 (2.4 GHz).
+
+With `-v` the ground prints one line per drone (heard now / LOST, video, ip, telemetry, and which band delivered first). A drone prints `LOCK`/`scan` and its counters; a drone transmits only while locked to the ground. `--trace runN` writes `runN_link0.csv`, `runN_link1.csv` (per slot) and `runN_pkts.csv` (`t_us,drone,stream,seq,mask`, mask 1 = 2.4 GHz only, 2 = 5 GHz only, 3 = both).
+
+As a service: `config/fpv/air-swarm.conf` (set `--drone` on each drone) and `config/fpv/ground-swarm.conf`, see [Run as a service](#run-as-a-service). Not compatible on air with the other programs. Not yet tested on hardware.
+
 ## Two drones, one ground with two adapters (`fpv_ssh_multi`)
 `fpv_ssh_multi` runs two independent `fpv_ssh` links. The ground host has two adapters, one per drone, and runs both links in one process. Each drone has one adapter. The links use disjoint hopsets (one UNII band each) and their own MAC addresses, so they never share a channel.
 
@@ -288,7 +324,7 @@ One systemd template, `config/systemd/fpv@.service`, runs either side at boot: `
 
 ```sh
 cd ia-rep
-sudo install -m 755 build/fpv build/fpv_ssh build/fpv_ssh_telem build/fpv_ssh_multi build/fpv_ssh_telem_multi /usr/local/bin/
+sudo install -m 755 build/fpv build/fpv_ssh build/fpv_ssh_telem build/fpv_ssh_multi build/fpv_ssh_telem_multi build/fpv_ssh_telem_swarm /usr/local/bin/
 sudo install -d /etc/fpv
 sudo install -m 644 config/systemd/fpv@.service /etc/systemd/system/
 

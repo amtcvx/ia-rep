@@ -37,7 +37,7 @@ add_library(devourer_common STATIC
 target_include_directories(devourer_common PUBLIC ${DEVOURER_DIR}/examples/common)
 target_link_libraries(devourer_common PUBLIC devourer PkgConfig::libusb Threads::Threads)
 
-foreach(app fpv fpv_ssh fpv_ssh_multi fpv_ssh_telem fpv_ssh_telem_multi)
+foreach(app fpv fpv_ssh fpv_ssh_multi fpv_ssh_telem fpv_ssh_telem_multi fpv_ssh_telem_swarm)
   add_executable(${app} src/${app}.cpp)
   target_link_libraries(${app} PRIVATE devourer_common devourer
                         PkgConfig::libusb Threads::Threads)

@@ -2,10 +2,10 @@
 #   fpv@air     drone
 #   fpv@ground  ground station
 # The program and its options come from /etc/fpv/<side>.conf (FPV_BIN, FPV_ARGS),
-# so the same unit runs fpv, fpv_ssh, fpv_ssh_telem, fpv_ssh_multi or fpv_ssh_telem_multi.
+# so the same unit runs any of the fpv programs (fpv ... fpv_ssh_telem_swarm).
 #
 # Install (see README "Run as a service"):
-#   sudo install -m 755 build/fpv build/fpv_ssh build/fpv_ssh_telem build/fpv_ssh_multi build/fpv_ssh_telem_multi /usr/local/bin/
+#   sudo install -m 755 build/fpv build/fpv_ssh build/fpv_ssh_telem build/fpv_ssh_multi build/fpv_ssh_telem_multi build/fpv_ssh_telem_swarm /usr/local/bin/
 #   sudo install -d /etc/fpv && sudo install -m 644 config/fpv/air.conf /etc/fpv/   # or ground.conf
 #   sudo install -m 644 config/systemd/fpv@.service /etc/systemd/system/
 #   sudo systemctl daemon-reload && sudo systemctl enable --now fpv@air          # or fpv@ground
