@@ -10,7 +10,7 @@
  *
  *   drone k   TUN 10.5.0.(2+k)       ground TUN fpv0 10.5.0.1/24
  *             video udp :5600 in     ground: video of drone k -> udp 5600+k
- *             /dev/ttyS4 115200      ground: telemetry of drone k
+ *             /dev/ttyS4 115200      ground: telemetry (PPRZLINK) of drone k
  *                                            down -> udp 4242+10k, up <- udp :4243+10k
  *   ground$ ssh radxa@10.5.0.2 / 10.5.0.3 / 10.5.0.4
  *
@@ -164,6 +164,7 @@ struct Options {
   int tun_mtu = 1400;
   std::string serial = "/dev/ttyS4"; /* air */
   int baud = 115200;                 /* air */
+  bool pprz = true;                  /* air: cut serial telemetry on PPRZ frames */
   std::string telem_host = "127.0.0.1"; /* ground */
   int telem_out_port = 4242;            /* ground: drone k -> port + 10k */
   int telem_in_port = 4243;             /* ground: drone k <- port + 10k, 0 = off */
@@ -215,6 +216,8 @@ inline void usage(const char *argv0, bool air) {
                 "  --udp-port N      UDP port to read video from (default 5600)\n"
                 "  --serial DEV      telemetry serial port (default /dev/ttyS4; off = none)\n"
                 "  --baud N          its speed (default 115200)\n"
+                "  --telem-raw       send serial bytes as they come (default: whole\n"
+                "                    PPRZLINK frames, STX 0x99, per radio packet)\n"
                 "  --lead-us N       run the fitted clock N us early (default 1000)\n"
               : "  --udp-out H:P     video of drone k to H:(P+k) (default 127.0.0.1:5600)\n"
                 "  --telem-out H:P   telemetry of drone k to H:(P+10k) (default 127.0.0.1:4242)\n"
@@ -273,6 +276,8 @@ inline Options parse_args(int argc, char **argv, bool air) {
       o.udp_port = std::atoi(next().c_str());
     } else if (a == "--serial" && air) {
       o.serial = next();
+    } else if (a == "--telem-raw" && air) {
+      o.pprz = false;
     } else if (a == "--baud" && air) {
       o.baud = std::atoi(next().c_str());
     } else if (a == "--lead-us" && air) {
@@ -1072,8 +1077,9 @@ static int run_air(int argc, char **argv) {
 
   std::deque<std::vector<uint8_t>> queue, tunq, tmq;
   const size_t kQueueMax = 256, kSmallQueueMax = 64;
-  std::vector<uint8_t> tm_acc;
+  std::vector<uint8_t> tm_acc, tm_raw;
   long long tm_acc_us = 0;
+  unsigned long tm_frames = 0, tm_junk = 0;
   unsigned long n_drop = 0, n_big = 0, ip_dn = 0, tm_dn = 0, small_drop = 0, n_lost = 0,
                 n_hops = 0;
   auto push_bounded = [](std::deque<std::vector<uint8_t>> &q, size_t max,
@@ -1152,25 +1158,64 @@ static int run_air(int argc, char **argv) {
       queue.clear();
     }
     if (ser_fd >= 0) {
+      /* Serial telemetry. PPRZLINK mode: cut the byte stream into whole PPRZ
+       * frames (STX 0x99, LENGTH = whole frame incl. STX..CK_B) and pack whole
+       * frames only (up to 255 B or 10 ms) into each radio packet, so every
+       * UDP datagram on the ground holds complete frames. That keeps frames
+       * from several drones from mixing when they share one port
+       * (--telem-shared). Bytes outside a frame are dropped; checksums are
+       * left to the PPRZ link agent. Raw mode: bytes as they come. */
       uint8_t sb[512];
+      auto flush_acc = [&]() {
+        if (!tm_acc.empty()) {
+          push_bounded(tmq, kSmallQueueMax, std::move(tm_acc), small_drop);
+          tm_acc.clear();
+        }
+      };
+      auto add_to_acc = [&](const uint8_t *p, size_t n) {
+        if (tm_acc.size() + n > 255)
+          flush_acc();
+        if (tm_acc.empty())
+          tm_acc_us = fhss::steady_us();
+        tm_acc.insert(tm_acc.end(), p, p + n);
+        if (tm_acc.size() >= 255)
+          flush_acc();
+      };
       for (;;) {
         const ssize_t r = ::read(ser_fd, sb, sizeof(sb));
         if (r <= 0)
           break;
-        for (ssize_t i = 0; i < r; ++i) {
-          if (tm_acc.empty())
-            tm_acc_us = fhss::steady_us();
-          tm_acc.push_back(sb[i]);
-          if (tm_acc.size() >= 255) {
-            push_bounded(tmq, kSmallQueueMax, std::move(tm_acc), small_drop);
-            tm_acc.clear();
-          }
+        if (!opt.pprz) {
+          for (ssize_t i = 0; i < r; ++i)
+            add_to_acc(&sb[i], 1);
+          continue;
         }
+        tm_raw.insert(tm_raw.end(), sb, sb + r);
+        size_t i = 0;
+        while (i < tm_raw.size()) {
+          if (tm_raw[i] != 0x99) { /* resync on STX */
+            ++i;
+            ++tm_junk;
+            continue;
+          }
+          if (i + 1 >= tm_raw.size())
+            break; /* need LENGTH */
+          const size_t len = tm_raw[i + 1];
+          if (len < 4) { /* not a frame: skip this STX */
+            ++i;
+            ++tm_junk;
+            continue;
+          }
+          if (i + len > tm_raw.size())
+            break; /* frame not complete yet */
+          add_to_acc(&tm_raw[i], len);
+          ++tm_frames;
+          i += len;
+        }
+        tm_raw.erase(tm_raw.begin(), tm_raw.begin() + static_cast<long>(i));
       }
-      if (!tm_acc.empty() && fhss::steady_us() - tm_acc_us >= 10000) {
-        push_bounded(tmq, kSmallQueueMax, std::move(tm_acc), small_drop);
-        tm_acc.clear();
-      }
+      if (!tm_acc.empty() && fhss::steady_us() - tm_acc_us >= 10000)
+        flush_acc();
     }
     if (tun_fd >= 0) {
       for (;;) {
@@ -1233,7 +1278,8 @@ static int run_air(int argc, char **argv) {
               n_drop, n_big, queue.size(), ip_dn, tm_dn, a_up_ip.load(), a_up_tel.load(),
               a_up_tel_bytes.load(), (rx_dead & 1) ? " RX0-DEAD" : "",
               (rx_dead & 2) ? " RX1-DEAD" : "");
-      fprintf(stderr, "drone%d: dedup %s | %s\n", opt.drone, dt, dm);
+      fprintf(stderr, "drone%d: serial %s frames=%lu junk=%lu | dedup %s | %s\n", opt.drone,
+              opt.pprz ? "pprz" : "raw", tm_frames, tm_junk, dt, dm);
     }
 
     if (!sent_any)
