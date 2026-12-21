@@ -167,6 +167,7 @@ struct Options {
   std::string telem_host = "127.0.0.1"; /* ground */
   int telem_out_port = 4242;            /* ground: drone k -> port + 10k */
   int telem_in_port = 4243;             /* ground: drone k <- port + 10k, 0 = off */
+  bool telem_shared = false;            /* ground: one telemetry port pair for all drones */
 };
 
 /* Turn of `who` (-1 = ground, k = drone k) inside a slot: phase [start, end). */
@@ -218,7 +219,10 @@ inline void usage(const char *argv0, bool air) {
               : "  --udp-out H:P     video of drone k to H:(P+k) (default 127.0.0.1:5600)\n"
                 "  --telem-out H:P   telemetry of drone k to H:(P+10k) (default 127.0.0.1:4242)\n"
                 "  --telem-in PORT   uplink telemetry for drone k from udp PORT+10k\n"
-                "                    (default 4243; 0 = off)\n");
+                "                    (default 4243; 0 = off)\n"
+                "  --telem-shared    one port pair for all drones: every drone's telemetry\n"
+                "                    to --telem-out, everything on --telem-in sent to all\n"
+                "                    drones (MAVLink: give each FC its own SYSID)\n");
 }
 
 inline Options parse_args(int argc, char **argv, bool air) {
@@ -279,6 +283,8 @@ inline Options parse_args(int argc, char **argv, bool air) {
       host_port(o.telem_host, o.telem_out_port);
     } else if (a == "--telem-in" && !air) {
       o.telem_in_port = std::atoi(next().c_str());
+    } else if (a == "--telem-shared" && !air) {
+      o.telem_shared = true;
     } else if (a == "--vid") {
       o.vid = next();
     } else if (a == "--pid") {
@@ -862,8 +868,8 @@ static void air_on_packet(int link, const Packet &pkt) {
     a_markers[link].fetch_add(1, std::memory_order_relaxed);
     a_d_markers[link].fetch_add(1, std::memory_order_relaxed);
   }
-  if (f.n == 0 || f.id != a_drone)
-    return;
+  if (f.n == 0 || (f.id != a_drone && !(f.id == 0xff && f.type == 'M')))
+    return; /* not for us; 0xff = telemetry for every drone (--telem-shared) */
   fhss::PktRing *ring = a_tracing ? &a_ring[link] : nullptr;
   if (f.type == 'T' && a_tun_fd >= 0) {
     if (a_dd_tun.accept(f.sess, f.seq, link, ring) && ::write(a_tun_fd, f.p, f.n) > 0)
@@ -1351,16 +1357,18 @@ static int run_ground(int argc, char **argv) {
     g_vid_addr[d].sin_port = htons(static_cast<uint16_t>(opt.udp_port + d));
     g_tm_addr[d] = {};
     g_tm_addr[d].sin_family = AF_INET;
-    g_tm_addr[d].sin_port = htons(static_cast<uint16_t>(opt.telem_out_port + 10 * d));
+    g_tm_addr[d].sin_port = htons(static_cast<uint16_t>(
+        opt.telem_out_port + (opt.telem_shared ? 0 : 10 * d)));
     if (inet_pton(AF_INET, opt.udp_host.c_str(), &g_vid_addr[d].sin_addr) != 1 ||
         inet_pton(AF_INET, opt.telem_host.c_str(), &g_tm_addr[d].sin_addr) != 1) {
       fprintf(stderr, "fpv_ssh_telem_swarm ground: bad --udp-out / --telem-out host\n");
       return 2;
     }
   }
-  std::vector<int> tm_in(D, -1);
+  /* --telem-shared: one uplink socket (index 0), sent to every drone */
+  std::vector<int> tm_in(opt.telem_shared ? 1 : D, -1);
   if (opt.telem_in_port > 0) {
-    for (int d = 0; d < D; ++d) {
+    for (size_t d = 0; d < tm_in.size(); ++d) {
       tm_in[d] = socket(AF_INET, SOCK_DGRAM, 0);
       sockaddr_in ta{};
       ta.sin_family = AF_INET;
@@ -1523,9 +1531,11 @@ static int run_ground(int argc, char **argv) {
   };
 
   logger->info("fpv_ssh_telem_swarm ground: {} drones, slot {} us, ground turn {}..{} us, "
-               "drone turns {} us, video -> {}:{}+k, telem -> {}:{}+10k, telem in :{}+10k",
+               "drone turns {} us, video -> {}:{}+k, telem -> {}:{}{}, telem in :{}{}",
                D, slot_us, gwin.start, gwin.end, fhss::drone_window_us(opt), opt.udp_host,
-               opt.udp_port, opt.telem_host, opt.telem_out_port, opt.telem_in_port);
+               opt.udp_port, opt.telem_host, opt.telem_out_port,
+               opt.telem_shared ? " (all drones)" : "+10k", opt.telem_in_port,
+               opt.telem_shared ? " (all drones)" : "+10k");
 
   std::deque<OutPkt> upq;
   const size_t kUpMax = 128;
@@ -1582,15 +1592,19 @@ static int run_ground(int argc, char **argv) {
         enqueue({'T', seq_t[d]++, static_cast<uint8_t>(d), std::vector<uint8_t>(buf, buf + r)});
       }
     }
-    for (int d = 0; d < D; ++d) {
+    for (size_t d = 0; d < tm_in.size(); ++d) {
       if (tm_in[d] < 0)
         continue;
       for (;;) {
         const ssize_t r = recv(tm_in[d], buf, sizeof(buf), MSG_DONTWAIT);
         if (r < 0)
           break;
-        if (r > 0 && static_cast<size_t>(r) <= fhss::kMaxPayload)
-          enqueue({'M', seq_m[d]++, static_cast<uint8_t>(d), std::vector<uint8_t>(buf, buf + r)});
+        if (r > 0 && static_cast<size_t>(r) <= fhss::kMaxPayload) {
+          if (opt.telem_shared) /* one frame, every drone takes it */
+            enqueue({'M', seq_m[0]++, 0xff, std::vector<uint8_t>(buf, buf + r)});
+          else
+            enqueue({'M', seq_m[d]++, static_cast<uint8_t>(d), std::vector<uint8_t>(buf, buf + r)});
+        }
       }
     }
 
