@@ -360,6 +360,19 @@ inline devourer::TxMode tx_mode(const Options &o) {
   return m;
 }
 
+/* Logger for the driver (WiFiDriver and the radio it creates). Jaguar1
+ * logs some lines at info level for EVERY transmitted frame (e.g. "short gi
+ * enabled,set sgi"), which floods the console and the journal, so the driver
+ * only reports warnings and errors unless DEVOURER_LOG_LEVEL asks for more.
+ * The program's own messages keep using the normal logger. */
+inline std::shared_ptr<Logger> driver_logger() {
+  auto l = std::make_shared<Logger>();
+  l->set_level(Logger::Level::Warn);
+  if (std::getenv("DEVOURER_LOG_LEVEL"))
+    apply_logging_env(*l);
+  return l;
+}
+
 inline devourer::HopSchedule make_schedule(const Options &o) {
   return o.seed.empty()
              ? devourer::HopSchedule::sequential()
@@ -483,7 +496,7 @@ static int run_air(int argc, char **argv) {
   session.adopt_handle(handle);
   session.adopt_lock(usb_lock);
 
-  WiFiDriver driver{logger};
+  WiFiDriver driver{fhss::driver_logger()};
   auto owned = driver.CreateRadio(handle, nullptr, usb_lock,
                                   devourer_config_from_env());
   if (!owned) {
@@ -939,7 +952,7 @@ private:
   const devourer::HopSchedule sched_;
   std::shared_ptr<Logger> logger_;
   devourer::DeviceSession session_;
-  WiFiDriver driver_{logger_};
+  WiFiDriver driver_{fhss::driver_logger()};
   IRadio *radio_ = nullptr;
   std::thread rx_;
   uint8_t air_sa_[6], up_sa_[6];

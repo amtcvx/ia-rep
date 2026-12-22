@@ -370,6 +370,19 @@ inline devourer::TxMode tx_mode(const Options &o) {
   return m;
 }
 
+/* Logger for the driver (WiFiDriver and the radio it creates). Jaguar1
+ * logs some lines at info level for EVERY transmitted frame (e.g. "short gi
+ * enabled,set sgi"), which floods the console and the journal, so the driver
+ * only reports warnings and errors unless DEVOURER_LOG_LEVEL asks for more.
+ * The program's own messages keep using the normal logger. */
+inline std::shared_ptr<Logger> driver_logger() {
+  auto l = std::make_shared<Logger>();
+  l->set_level(Logger::Level::Warn);
+  if (std::getenv("DEVOURER_LOG_LEVEL"))
+    apply_logging_env(*l);
+  return l;
+}
+
 inline devourer::HopSchedule make_schedule(const std::string &seed) {
   return seed.empty() ? devourer::HopSchedule::sequential()
                       : devourer::HopSchedule(devourer::HopSchedule::parse_seed(seed.c_str()));
@@ -741,7 +754,7 @@ inline libusb_device_handle *open_at(libusb_context *ctx, uint8_t bus,
 
 /* One adapter: its own libusb context, session and driver. */
 struct Adapter {
-  explicit Adapter(std::shared_ptr<Logger> l) : logger(l), session(l), driver(l) {}
+  explicit Adapter(std::shared_ptr<Logger> l) : logger(l), session(l), driver(driver_logger()) {}
   std::shared_ptr<Logger> logger;
   devourer::DeviceSession session;
   WiFiDriver driver;
