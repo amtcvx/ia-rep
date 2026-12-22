@@ -300,7 +300,10 @@ inline devourer::TxMode tx_mode(const Options &o) {
 inline std::shared_ptr<Logger> driver_logger() {
   auto l = std::make_shared<Logger>();
   l->set_level(Logger::Level::Warn);
-  if (std::getenv("DEVOURER_LOG_LEVEL"))
+  /* the JSON event lines ({"ev":"init.timing",...}) too, unless DEVOURER_EVENTS */
+  if (!std::getenv("DEVOURER_EVENTS"))
+    l->events().disable();
+  if (std::getenv("DEVOURER_LOG_LEVEL") || std::getenv("DEVOURER_EVENTS"))
     apply_logging_env(*l);
   return l;
 }
