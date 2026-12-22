@@ -1246,6 +1246,7 @@ static int run_air(int argc, char **argv) {
 
     /* 3. our turn: telemetry, IP, video, each on both bands */
     bool sent_any = false;
+    static long long last_tx = 0;
     while (tracking && (!tmq.empty() || !tunq.empty() || !queue.empty())) {
       const long long anchor = a_anchor.load();
       const long long t = fhss::steady_us() + opt.lead_us;
@@ -1268,6 +1269,22 @@ static int run_air(int argc, char **argv) {
         queue.pop_front();
       }
       sent_any = true;
+      last_tx = fhss::steady_us();
+    }
+    /* Keepalive: an empty frame every 200 ms when we had nothing to send, so
+     * the ground keeps showing this drone as heard (no camera, no
+     * telemetry). Only in our own turn. */
+    if (tracking && !sent_any && fhss::steady_us() - last_tx >= 200000) {
+      const long long anchor = a_anchor.load();
+      const long long t = fhss::steady_us() + opt.lead_us;
+      if (anchor > 0 && t >= anchor) {
+        const long long phase = (t - anchor) % slot_us;
+        if (static_cast<uint64_t>((t - anchor) / slot_us) == tuned_slot &&
+            phase >= win.start && phase < win.end) {
+          send_both('H', 0, nullptr, 0);
+          last_tx = fhss::steady_us();
+        }
+      }
     }
 
     /* 4. per-packet trace rows */
