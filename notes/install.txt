@@ -2,18 +2,15 @@
       <configure name="MODEM_PORT" value="UART3"/>
       <configure name="MODEM_BAUD" value="B115200"/>
 
+/usr/bin/pprzgcs
+/home/pprz/Projects/paparazzi/sw/ground_segment/tmtc/link -udp -udp_broadcast
+/home/pprz/Projects/paparazzi/sw/ground_segment/tmtc/server
+/home/pprz/Projects/paparazzi/sw/ground_segment/python/natnet3.x/natnet2ivy.py --up_axis z_up --long_edge near --x_side right --ac_nose far -ac 101 101 -ac 102 102 -ac 103 103 -ac 104 104 -s 192.168.1.240
+
 sudo apt-get install socat
 
 radxa (192.168.3.2)
 sudo socat "/dev/ttyS4",raw,echo=0,b115200 udp-sendto:192.168.3.1:4242,sourceport=4243
-
-
-gcs (192.168.3.1) 
-/home/pprz/Projects/paparazzi/sw/ground_segment/tmtc/link -udp
-/home/pprz/Projects/paparazzi/sw/ground_segment/tmtc/server
-/home/pprz/Projects/paparazzi/sw/ground_segment/tmtc/messages
-
-pprzgcs
 
 
 HOST
