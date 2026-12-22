@@ -98,9 +98,16 @@ inline void link_sa(int link, bool ground, uint8_t sa[6]) {
 }
 
 inline long long steady_us() {
+  /* Monotonic us, offset by ~31 years. The follower's clock fit is
+   * "local now - peer's elapsed time" and 0 means "no fit yet"; with the raw
+   * monotonic clock (= time since boot) that goes negative when the peer has
+   * been running longer than this host has been up (e.g. ground started, then
+   * the drone powered on), and the follower never hopped. */
+  constexpr long long kOffsetUs = 1000000000000000LL;
   return std::chrono::duration_cast<std::chrono::microseconds>(
              std::chrono::steady_clock::now().time_since_epoch())
-      .count();
+             .count() +
+         kOffsetUs;
 }
 
 /* The first FastRetune to each channel is cold (~45 ms on Jaguar1). Visit

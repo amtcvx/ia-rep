@@ -903,9 +903,16 @@ static int run_air(int argc, char **argv) {
 
 
 static long long steady_us() {
+  /* Monotonic us, offset by ~31 years. The follower's clock fit is
+   * "local now - peer's elapsed time" and 0 means "no fit yet"; with the raw
+   * monotonic clock (= time since boot) that goes negative when the peer has
+   * been running longer than this host has been up (e.g. ground started, then
+   * the drone powered on), and the follower never hopped. */
+  constexpr long long kOffsetUs = 1000000000000000LL;
   return std::chrono::duration_cast<std::chrono::microseconds>(
              std::chrono::steady_clock::now().time_since_epoch())
-      .count();
+             .count() +
+         kOffsetUs;
 }
 
 /* State shared between the RX callback thread and the hop loop. */
