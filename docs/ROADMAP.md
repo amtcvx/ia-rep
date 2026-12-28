@@ -18,3 +18,6 @@ Ideas for the next steps, roughly in order of value. Tracked as GitHub issues.
    `/etc/fpv/<side>.conf`) + `fpv-camera.service`. Left: a ground player unit.
 7. **Rate / power tuning.** Sweep `--rate` (MCS1..MCS4) and TX power against delivery with the
    trace tool.
+
+8. **Drone mesh.** Drones connected to each other and to the ground, multi-hop, works without
+   the ground, everything on 2.4 + 5 GHz. Design in [MESH.md](MESH.md) (not coded yet).

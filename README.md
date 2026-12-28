@@ -23,6 +23,7 @@
 | `traces/` | bench traces (`runN_air.csv`, `runN_ground.csv`) |
 | `docs/BENCH.md` | results of every run and what we learned |
 | `docs/ROADMAP.md` | next enhancements |
+| `docs/MESH.md` | design of the drone mesh (drones linked to each other and to the ground), not coded yet |
 | `notes/` | personal command notes |
 
 ## Install
