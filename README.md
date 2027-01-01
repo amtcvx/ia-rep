@@ -161,8 +161,8 @@ For H.264 instead, use `x264enc tune=zerolatency speed-preset=ultrafast bitrate=
 A USB/V4L2 camera (YUY2 640x480@30), H.265 with every frame a keyframe (`key-int-max=1`): a lost packet only damages the frame it belongs to, the next frame is clean.
 ```
 gst-launch-1.0 v4l2src device=/dev/video0 \
-  ! video/x-raw,format=YUY2,width=640,height=480,framerate=30/1 \
-  ! videoconvert ! x265enc tune=zerolatency speed-preset=ultrafast bitrate=1000 key-int-max=1 \
+  ! videoconvert ! video/x-raw,format=I420 \
+  ! x265enc tune=zerolatency speed-preset=ultrafast bitrate=1000 key-int-max=1 \
   ! rtph265pay config-interval=1 mtu=1400 ! udpsink host=127.0.0.1 port=5600 sync=false
 ```
 List the camera's modes with `v4l2-ctl -d /dev/video0 --list-formats-ext`. If a camera outputs MJPEG, replace `video/x-raw,...` with `image/jpeg,width=...,height=...,framerate=30/1 ! jpegdec`. `config-interval=1` resends the stream headers (VPS/SPS/PPS) every second, so the ground player can start or restart at any time.
